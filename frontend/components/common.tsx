@@ -1,0 +1,120 @@
+import { useQuery } from "@tanstack/react-query";
+export const origin =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const api = origin + "/api/v1/";
+export const metrics = ["cosine", "dot", "euclidean", "manhattan"];
+export type Row = Record<string, any>;
+export async function request(path: string, method = "GET", body?: any) {
+  const form = body instanceof FormData;
+  const r = await fetch(api + path, {
+    method,
+    headers: {
+      "X-API-Key": sessionStorage.getItem("key") || "",
+      ...(!form && body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: form ? body : JSON.stringify(body),
+    signal: AbortSignal.timeout(300000),
+  });
+  const data = await r.json();
+  if (!r.ok)
+    throw Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : JSON.stringify(data.detail),
+    );
+  return data;
+}
+export function useData(path: string) {
+  return useQuery({
+    queryKey: [path],
+    queryFn: () => request(path),
+    enabled: !!path,
+    retry: false,
+    refetchInterval: 15000,
+  });
+}
+export function save(name: string, data: any) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([typeof data === "string" ? data : JSON.stringify(data, null, 2)]),
+  );
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+export function Fields({
+  values,
+  set,
+  options = {},
+  names = Object.keys(values),
+}: {
+  values: Row;
+  set: (x: any) => void;
+  options?: Row;
+  names?: string[];
+}) {
+  return (
+    <div className="fields">
+      {names.map((k) => (
+        <label key={k}>
+          {k.replaceAll("_", " ")}
+          {options[k] ? (
+            <select
+              value={values[k]}
+              onChange={(ev) => set({ ...values, [k]: ev.target.value })}
+            >
+              {options[k].map((o: string) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type={typeof values[k] === "number" ? "number" : "text"}
+              value={values[k]}
+              onChange={(ev) =>
+                set({
+                  ...values,
+                  [k]:
+                    typeof values[k] === "number"
+                      ? Number(ev.target.value)
+                      : ev.target.value,
+                })
+              }
+            />
+          )}
+        </label>
+      ))}
+    </div>
+  );
+}
+export function Table({ rows }: { rows: Row[] }) {
+  if (!rows?.length) return <p>No records yet.</p>;
+  const keys = Object.keys(rows[0]);
+  return (
+    <div className="scroll">
+      <table>
+        <thead>
+          <tr>
+            {keys.map((k) => (
+              <th key={k}>{k.replaceAll("_", " ")}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              {keys.map((k) => (
+                <td key={k}>
+                  {typeof r[k] === "number" ? Number(r[k].toFixed(4)) : r[k]}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+export function Json({ value }: { value: any }) {
+  return <pre>{JSON.stringify(value, null, 2)}</pre>;
+}

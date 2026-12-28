@@ -1,0 +1,22 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["vectorx:/data"]
+    environment:
+      API_KEY: ${API_KEY:-}
+      ORIGINS: ${ORIGINS:-http://localhost:3000}
+      RATE: ${RATE:-90}
+      MAX_ELEMENTS: ${MAX_ELEMENTS:-8000000}
+      MODELS: ${MODELS:-sentence-transformers/all-MiniLM-L6-v2}
+    mem_limit: 4g
+  dashboard:
+    build:
+      context: frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports: ["127.0.0.1:3000:3000"]
+volumes:
+  vectorx:

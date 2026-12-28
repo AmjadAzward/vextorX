@@ -1,1 +1,108 @@
-# vextorX
+# VectorX
+
+**Search smarter. Compute faster.**
+
+VectorX is a self-hosted semantic search console by Amjad Azward. Load documents, inspect ranked passages and compare CPU implementations on the same data. This version targets a single trusted workspace.
+
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab) ![License MIT](https://img.shields.io/badge/license-MIT-7857cf)
+
+![VectorX dashboard showing measured local activity](docs/dashboard.png)
+
+## Quick start
+
+Install uv, Node.js 24 or compatible, npm and Make. Run from the repository root.
+
+```sh
+make setup
+make mojo     # optional on supported hardware
+make dev
+```
+
+Open [the console](http://localhost:3000) and [Swagger](http://localhost:8000/docs). In a second terminal run `make seed` once against an empty workspace. Select **Engineering notes** in Search and try “How can I process a huge file in Python?” The four sample Markdown files are original content.
+
+The first model-backed collection or embedding downloads the default Sentence Transformers all-MiniLM-L6-v2 model. This can take several minutes. It produces 384-dimensional normalized embeddings. After caching, start with `HF_HUB_OFFLINE=1 make dev` for offline use. Uncached models still require a download. Set MODELS to a comma-separated allowlist of trusted model IDs. Dimensions are detected at creation. Use a manual collection and explicit dimension to skip the model entirely.
+
+## How it works
+
+```mermaid
+flowchart LR
+  UI[Next.js console] --> API[FastAPI v1]
+  API --> Embedding[Sentence Transformers]
+  Embedding --> DB[(SQLite)]
+  API --> DB
+  DB --> Scan[Exact search in pages of 512]
+  Scan --> CPU[Mojo / NumPy / Python]
+  CPU --> Rank[Threshold and stable top K]
+  Rank --> API
+```
+
+- **backend/** contains API routes, ingestion, engine selection, benchmarks, SQLite schema upgrades and tests. SQLAlchemy uses parameter binding and foreign key cascades. Float32 vectors use little-endian binary blobs. Migrations advance SQLite user_version on startup. Back up the database before upgrades.
+- **frontend/** contains Next.js App Router pages, TypeScript components, Tailwind styles, a shadcn-style Radix button, Lucide icons, Recharts, Motion, TanStack Query and Playwright tests. Use Ctrl or Cmd + K for navigation.
+- **mojo/** contains the CPU kernel and build script. **scripts/** and **datasets/sample/** contain the ingestion example. Synthetic benchmark inputs are generated from the recorded seed.
+- **docs/** includes the screenshot and [dependency notices](docs/third-party.md). **Info.md** is the original project brief.
+
+Tested locally with Python 3.12.16, FastAPI 0.170.1, SQLAlchemy 2.1.10, NumPy 2.6.0, Sentence Transformers 6.3.0, Torch 2.16.0, Mojo 1.3.0, Node 25.9.0, Next 16.5.3, React 19.3.1, TypeScript 5.9.3 and Tailwind 4.3.5. See [Python pins](backend/requirements.txt) and [npm lockfile](frontend/package-lock.json).
+
+## Engines and ranking
+
+Auto loads the shared library only after comparing fixed-seed scores and normalization with NumPy. Without a verified library, Auto uses NumPy. An explicit unavailable selection returns an error. Rebuild the kernel before restarting the API after toolchain changes. The C ABI passes contiguous Float32 memory through ctypes. Four-lane SIMD handles complete groups and a scalar loop handles tails. Floating-point reduction order can change near ties. Verification uses absolute and relative score tolerances of 0.00002.
+
+Use the [Mojo requirements](https://mojolang.org/docs/requirements/) and [installation guide](https://mojolang.org/install/) for host compatibility. This build was verified on macOS 26.5.2 ARM64 with Apple clang 17. On Intel macOS use the reference engines or run the API and kernel on a supported Linux machine with a C linker. The default container uses NumPy. No GPU or approximate index is included.
+
+Cosine and dot rank highest first. Their threshold is a minimum. Euclidean and Manhattan rank lowest first and use a maximum. A zero vector normalizes to zero and scores zero for cosine. Ties retain vector ID order. Metadata filters require exact equality for all supplied fields. The visualizer uses the first 500 stored vectors and optionally a query. PCA can distort distances. Neighbor markings use the original dimensions.
+
+## API examples
+
+The examples assume local unauthenticated access. Add an X-API-Key header if enabled. Replace 1 with the collection ID returned by the API.
+
+```sh
+base=http://localhost:8000/api/v1
+curl "$base/engines"
+curl "$base/collections" -H 'Content-Type: application/json' -d '{"name":"Notes"}'
+curl "$base/documents/upload?collection_id=1" -F file=@datasets/sample/ai.md
+curl "$base/search" -H 'Content-Type: application/json' \
+  -d '{"collection_id":1,"query":"related meanings","engine":"auto","k":5,"filters":{"source":"ai.md"}}'
+curl "$base/benchmarks" -H 'Content-Type: application/json' -d '{"count":1000,"dimension":384}'
+```
+
+Use TXT, Markdown, CSV, JSON, PDF or DOCX. Uploads are synchronous, one request per file. The console processes multiple files sequentially. Limits are 5 MiB, 100 PDF pages and 512 chunks per file. Size and overlap count characters. Long chunks may be truncated by the model. OCR is external. Duplicate bytes are rejected within a collection. Deleting a document removes its chunks and vectors.
+
+The vector import endpoint accepts an array such as `[{"vector":[1,0],"model":"manual","metadata":{"group":"A"}}]` for a manual 2D collection. Keep each import below 2,000 rows and 5 MiB. Exports contain vectors, model and metadata. Back up SQLite for full document history. Supply vector instead of query for raw searches. Batch search accepts up to 32 search objects. List endpoints support limit and offset. See [OpenAPI](http://localhost:8000/openapi.json) for all routes.
+
+## Measurements
+
+One local Apple silicon run scored 1,000 random 384-dimensional vectors against one cosine query, seed 42, one warm-up and five timed batches. Mean batch latency was 0.224 ms for NumPy, 0.241 ms for Mojo and 19.845 ms for Python. This small sample describes that run only.
+
+The lab times validation, engine dispatch, bridge overhead and scoring together using a monotonic clock. Compilation, model loading, storage and ranking are excluded. Input initialization is reported separately. Speedup divides the first selected engine's mean by each engine's mean. RSS is a process snapshot in decimal MB. Percentiles need many samples to be useful. The dashboard measures end-to-end search work including lazy model initialization and reports requests in the last minute. Deleting a collection also deletes its search history.
+
+## Commands and testing
+
+| Make target | Manual equivalent |
+| --- | --- |
+| setup | `uv venv -p 3.12 && uv pip install -r backend/requirements.txt && npm ci --prefix frontend` |
+| init | `.venv/bin/python -m backend.storage` |
+| mojo | `uv pip install mojo==1.3.0 && sh mojo/build.sh` |
+| dev | `.venv/bin/python -m uvicorn backend.main:app` and `npm --prefix frontend run dev -- -H localhost` in separate shells |
+| test | `.venv/bin/python -m pytest -q && npm --prefix frontend test` |
+| build | `.venv/bin/python -m compileall -q backend && npm --prefix frontend run build` |
+| benchmark | `.venv/bin/python -m backend.bench` |
+| seed | `.venv/bin/python scripts/seed.py` |
+| smoke | `cd frontend && npx playwright test tests/smoke.spec.ts` |
+
+Run `cd frontend && npx playwright install chromium` once. Start both services on the default ports and run smoke against a disposable database. It writes a collection, a document, search history and a real benchmark. Backend tests use a temporary database and the real default model. Mojo tests skip if unavailable.
+
+## Deployment and troubleshooting
+
+Copy .env.example to .env for API and Compose overrides. For local Next.js set NEXT_PUBLIC_API_URL in the shell or frontend/.env.local before building. Never place keys in NEXT_PUBLIC variables. The browser can supply a key in Settings. Compose binds both ports to loopback and mounts a named volume for SQLite and the model cache.
+
+```sh
+docker compose up --build
+```
+
+For Vercel select frontend as the project root and set NEXT_PUBLIC_API_URL to the HTTPS origin of a persistent API host. Set ORIGINS on the API to the exact frontend origin. Deploy the backend separately with a persistent DB_PATH, TLS proxy, API_KEY and one API process. Review [security boundaries](SECURITY.md) before deployment. Docker and hosted deployments have not been exercised locally.
+
+If a request fails, check the API origin, allowed origin, API key and model cache. For a rejected benchmark lower count, dimensions, batch or repetitions. The default cap is eight million input elements and six times that in repeated work units. Rebuild Mojo on the destination CPU if unavailable. The console shows bounded recent lists. Use API pagination for larger collections.
+
+## Roadmap and license
+
+Future work includes isolated ingestion workers, multi-user authorization and measured approximate indexing. See [contributing](CONTRIBUTING.md), [changes](CHANGELOG.md) and the [MIT license](LICENSE).

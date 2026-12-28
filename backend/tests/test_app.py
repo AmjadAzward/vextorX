@@ -1,0 +1,176 @@
+import io, os, tempfile
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from docx import Document
+from pypdf import PdfWriter
+
+tmp = tempfile.TemporaryDirectory()
+os.environ.update(DB_PATH=tmp.name + "/test.db", API_KEY="test", RATE="1000")
+from backend import main, engine as e, ingest, bench
+
+
+@pytest.fixture
+def api():
+    with TestClient(
+        main.app, headers={"X-API-Key": "test"}, base_url="http://testserver/api/v1/"
+    ) as client:
+        yield client
+
+
+@pytest.mark.parametrize("d", [1, 3, 4, 7, 32, 385])
+@pytest.mark.parametrize("engine", ["python", "numpy", "mojo"])
+def test_numeric(d, engine):
+    if engine == "mojo" and not e.library:
+        pytest.skip("Mojo unavailable")
+    x = np.random.default_rng(8).normal(size=(17, d))
+    x[0] = 0
+    for m in e.metrics:
+        for q in x[:2]:
+            np.testing.assert_allclose(
+                e.scores(x, q, m, engine),
+                e.scores(x, q, m, "python"),
+                rtol=2e-5,
+                atol=2e-5,
+            )
+    np.testing.assert_allclose(
+        e.normalize(x[1], engine), e.normalize(x[1], "python"), atol=1e-5
+    )
+    assert not e.normalize(x[0], engine).any()
+
+
+def test_limits(monkeypatch):
+    monkeypatch.setattr(e, "library", None)
+    assert e.select("auto") == "numpy"
+    with pytest.raises(ValueError):
+        e.select("mojo")
+    for bad in ([], [np.inf], [np.nan], [1, 2]):
+        with pytest.raises(ValueError):
+            e.scores([[1]], bad, "dot")
+    for engine in ["numpy", "python"]:
+        assert e.arithmetic([1], [2], "add", engine) == 3
+        assert e.arithmetic([1], [2], "subtract", engine) == -1
+        assert e.arithmetic([1], 2, "multiply", engine) == 2
+    with pytest.raises(ValueError):
+        bench.measure(bench.Bench(count=1000000))
+    with pytest.raises(ValueError):
+        ingest.chunks("hello", 4, 4)
+
+
+def test_api(api):
+    assert TestClient(main.app).get("/api/v1/health").status_code == 401
+    assert api.get("health").headers["x-request-id"]
+    assert api.get("engines").json()["active"] == e.select("auto")
+    data = dict(name="test", dimension=2, model="manual")
+    cid = api.post("collections", json=data).json()["id"]
+    path = f"collections/{cid}"
+    assert api.post("collections", json=data).status_code == 409
+    assert (
+        api.patch(path, json={"description": "edited"}).json()["description"]
+        == "edited"
+    )
+    query = dict(collection_id=cid, vector=[1, 0])
+    assert api.post("search", json=query).json()["results"] == []
+    item = dict(model="manual", vector=[1, 0], metadata={"group": 1})
+    for invalid in [dict(vector=[1]), dict(model="other")]:
+        assert (
+            api.post(path + "/vectors", json=[item, item | invalid]).status_code == 422
+        )
+    assert api.get(path).json()["count"] == 0
+    assert (
+        api.post(
+            path + "/vectors", json=[item, dict(model="manual", vector=[0, 1])]
+        ).status_code
+        == 201
+    )
+    main.migrate()
+    assert api.get(path).json()["count"] == 2
+    results = api.post(
+        "search/batch",
+        json=[
+            query,
+            query | dict(filters={"group": 1}),
+            query | dict(metric="euclidean", threshold=0.1),
+        ],
+    ).json()
+    assert [len(r["results"]) for r in results] == [2, 1, 1]
+    assert results[0]["results"][0]["metadata"] == {"group": 1}
+    assert len(api.post("projection", json=query).json()) == 3
+    assert api.delete(path + "/vectors").is_success
+    assert api.delete(path).is_success
+    assert api.get(path).status_code == 404
+
+
+def test_benchmark(api):
+    result = api.post("benchmarks", json={"count": 30, "dimension": 17}).json()
+    assert result["results"][0]["speedup"] == 1
+    for row in result["results"]:
+        assert row["vectors_s"] == pytest.approx(30000 / row["mean_ms"])
+        assert row["p99_ms"] >= row["median_ms"] > 0
+    assert api.get("benchmarks").json()[0] == result
+    assert api.delete("benchmarks/" + str(result["id"])).is_success
+
+
+def test_files():
+    for name, data in [
+        ("a.exe", b"xxx"),
+        ("a.txt", b"\0"),
+        ("a.json", b"{"),
+        ("a.pdf", b"%PDF"),
+    ]:
+        with pytest.raises(ValueError):
+            ingest.extract(name, data)
+    doc = Document()
+    doc.add_paragraph("test")
+    buf = io.BytesIO()
+    doc.save(buf)
+    assert ingest.parse("file.docx", buf.getvalue()) == "test"
+    pdf = PdfWriter()
+    pdf.add_blank_page(100, 100)
+    buf = io.BytesIO()
+    pdf.write(buf)
+    with pytest.raises(ValueError, match="OCR"):
+        ingest.parse("blank.pdf", buf.getvalue())
+    assert ingest.extract("a.csv", b"x,y") == "x | y"
+    assert ingest.extract("a.json", b"[]") == "[]"
+
+
+def test_semantic(api):
+    vectors = api.post("embeddings/batch", json={"texts": ["hello", "world"]}).json()
+    assert len(vectors) == 2 and len(vectors[0]) == 384
+    assert np.linalg.norm(vectors[0]) == pytest.approx(1, abs=1e-5)
+    cid = api.post("collections", json={"name": "semantic"}).json()["id"]
+    path = f"documents/upload?collection_id={cid}"
+    for name in ("../bad.txt", "file.exe"):
+        assert api.post(path, files={"file": (name, b"hello")}).status_code == 422
+    files = {"file": ("animal.md", b"Domestic cats purr.")}
+    doc = api.post(path, files=files).json()
+    assert api.post(path, files=files).status_code == 409
+    assert api.post(
+        path, files={"file": ("code.txt", b"JavaScript is a programming language.")}
+    ).is_success
+    hits = api.post("search", json=dict(collection_id=cid, query="kitten")).json()[
+        "results"
+    ]
+    assert hits[0]["source"] == "animal.md"
+    assert api.delete(f"documents/{doc['id']}").is_success
+    assert api.get(f"collections/{cid}").json()["count"] == 1
+    api.delete(f"collections/{cid}")
+    assert not api.get("documents").json()
+
+
+def test_compute(api):
+    assert api.post(
+        "vectors/compute",
+        json={"operation": "multiply", "vector": [1, 2], "operand": 3},
+    ).json()["vector"] == [3, 6]
+    assert api.post(
+        "vectors/compute", json={"operation": "normalize", "vector": [0, 0]}
+    ).json()["vector"] == [0, 0]
+    assert (
+        api.post(
+            "vectors/compute",
+            json={"operation": "subtract", "vector": [1, 2], "operand": 3},
+        ).status_code
+        == 422
+    )
