@@ -18,12 +18,17 @@ def embed(texts, model):
         raise ValueError("Model not configured")
     with lock:
         if directory := os.environ.get("MINILM_ONNX"):
-            if model != "sentence-transformers/all-MiniLM-L6-v2":
+            if model == "sentence-transformers/paraphrase-MiniLM-L3-v2":
+                directory += "/l3"
+            elif model != "sentence-transformers/all-MiniLM-L6-v2":
                 raise ValueError("This host serves MiniLM only")
             if model not in loaded:
                 from .compact import MiniLM
 
-                loaded[model] = MiniLM(directory)
+                loaded.clear()
+                loaded[model] = MiniLM(
+                    directory, max_length=128 if directory.endswith("/l3") else 256
+                )
             return array(loaded[model].encode(texts), 2)
         if model not in loaded:
             from sentence_transformers import SentenceTransformer
@@ -53,7 +58,18 @@ def extract(name, data):
             pdf = PdfReader(io.BytesIO(data), strict=True)
             if len(pdf.pages) > 100:
                 raise ValueError()
-            content = "\n".join(page.extract_text() for page in pdf.pages)
+            pages = [page.extract_text() or "" for page in pdf.pages]
+            missing = [i for i, t in enumerate(pages) if not t.strip()]
+            if missing:
+                from .ocr import recognize
+
+                try:
+                    for i, value in recognize(data, missing).items():
+                        pages[i] = value
+                except ValueError:
+                    if len(missing) == len(pages):
+                        raise
+            content = "\n".join(pages)
         elif ext == "docx":
             from docx import Document
 
@@ -79,12 +95,14 @@ def extract(name, data):
         else:
             raise ValueError()
     except Exception as exc:
+        if "OCR" in str(exc) and isinstance(exc, ValueError):
+            raise
         raise ValueError(
             "Invalid or unsupported file. Use PDF, DOCX or UTF-8 TXT, MD, CSV, JSON."
         ) from exc
     content = re.sub(r"\s+", " ", content).strip()
     if not content:
-        raise ValueError("No extractable text. Scanned PDFs require OCR first.")
+        raise ValueError("No extractable text. OCR found no readable text.")
     return content
 
 
@@ -114,7 +132,10 @@ def parse(name, data):
             timeout=20,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            env={"OPENBLAS_NUM_THREADS": "1"},
+            env={
+                "OPENBLAS_NUM_THREADS": "1",
+                "PATH": os.environ.get("PATH", os.defpath),
+            },
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Extraction timed out") from exc

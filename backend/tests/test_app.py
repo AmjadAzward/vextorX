@@ -19,8 +19,10 @@ def api():
 
 
 @pytest.mark.parametrize("d", [1, 3, 4, 7, 32, 385])
-@pytest.mark.parametrize("engine", ["python", "numpy", "mojo"])
+@pytest.mark.parametrize("engine", ["python", "numpy", "mojo", "mps"])
 def test_numeric(d, engine):
+    if engine == "mps" and not e.gpu:
+        pytest.skip("MPS unavailable")
     if engine == "mojo" and not e.library:
         pytest.skip("Mojo unavailable")
     x = np.random.default_rng(8).normal(size=(17, d))
@@ -199,3 +201,73 @@ def test_workspace_isolation(monkeypatch, tmp_path):
         assert client.delete("collections/1", headers=second).status_code == 200
         storage.workspace_db.cache_clear()
         assert client.get("collections/1", headers=first).json()["name"] == data["name"]
+
+
+@pytest.mark.parametrize("metric", ["cosine", "dot", "euclidean"])
+def test_hnsw_and_projection(api, metric):
+    c = api.post(
+        "collections",
+        json={"name": "HNSW " + metric, "model": "manual", "dimension": 17},
+    ).json()
+    path = f"collections/{c['id']}"
+    rows = np.random.default_rng(42).normal(size=(605, 17))
+    rows /= np.linalg.norm(rows, axis=1, keepdims=True)
+    api.post(
+        path + "/vectors", json=[dict(vector=v.tolist(), model="manual") for v in rows]
+    ).raise_for_status()
+    body = dict(collection_id=c["id"], vector=rows[570].tolist(), metric=metric, k=10)
+    exact = api.post("search", json=body).json()["results"]
+    hits = (
+        api.post("search", json=body | {"algorithm": "hnsw"})
+        .raise_for_status()
+        .json()["results"]
+    )
+    assert len({v["id"] for v in exact} & {v["id"] for v in hits}) >= 8
+    assert hits[0]["id"] == exact[0]["id"]
+    page = (
+        api.post(
+            "projection", json=body | dict(offset=500, dimensions=3, features=True)
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert len(page) == 106 and any(p["z"] != 0 for p in page)
+    assert page[-1]["id"] == "query" and page[70]["neighbor"]
+    api.delete(path + "/vectors/" + str(exact[0]["id"])).raise_for_status()
+    after = (
+        api.post("search", json=body | {"algorithm": "hnsw"})
+        .raise_for_status()
+        .json()["results"]
+    )
+    assert after[0]["id"] != exact[0]["id"]
+    api.delete(path).raise_for_status()
+
+
+def test_timing():
+    report = bench.measure(bench.Bench(count=128, dimension=31, batch=2))
+    for row in report:
+        assert row["mean_ms"] >= row["execution_ms"] > 0
+        assert row["validation_ms"] > 0
+        if row["engine"] == "mojo":
+            assert row["bridge_estimate_ms"] > 0 and row["load_verify_ms"] > 0
+        else:
+            assert row["bridge_estimate_ms"] is None
+
+
+def test_scan():
+    import shutil
+
+    if not shutil.which("tesseract"):
+        pytest.skip("Install Tesseract with English data")
+    from PIL import Image, ImageDraw, ImageFont
+
+    scan = Image.new("RGB", (1100, 300), "white")
+    ImageDraw.Draw(scan).text(
+        (40, 70),
+        "Vector search engine",
+        fill="black",
+        font=ImageFont.load_default(size=64),
+    )
+    buf = io.BytesIO()
+    scan.save(buf, format="PDF", resolution=140)
+    assert "search" in ingest.parse("scan.pdf", buf.getvalue()).lower()

@@ -4,9 +4,13 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+from . import accelerator
+from time import perf_counter
+
+gpu = accelerator.supported()
 
 Metric = Literal["cosine", "dot", "euclidean", "manhattan"]
-Engine = Literal["auto", "numpy", "python", "mojo"]
+Engine = Literal["auto", "numpy", "python", "mojo", "mps"]
 metrics = ("cosine", "dot", "euclidean", "manhattan")
 library = None
 
@@ -24,6 +28,8 @@ def array(data, ndim=1):
 
 
 def select(name):
+    if name == "mps" and gpu:
+        return name
     if name == "auto":
         return "mojo" if library else "numpy"
     if name in ("numpy", "python") or name == "mojo" and library:
@@ -36,6 +42,8 @@ def normalize(vector, engine="auto"):
     name = select(engine)
     if name == "mojo":
         library.normalize(x, len(x))
+    elif name == "mps":
+        return accelerator.unit(x)
     elif name == "python":
         values = x.tolist()
         size = math.hypot(*values) or 1
@@ -62,6 +70,13 @@ def scores(rows, query, metric, engine="auto"):
         raise ValueError("Dimension mismatch")
     mode = metrics.index(metric)
     name = select(engine)
+    return kernel(x, q, mode, name)
+
+
+def kernel(x, q, mode, name):
+    metric = metrics[mode]
+    if name == "mps":
+        return accelerator.compute(x, q, mode)
     if name == "mojo":
         result = np.empty(len(x), dtype="f")
         library.score(x, q, result, *x.shape, mode)
@@ -136,9 +151,12 @@ def load():
         )
 
 
+load_start = perf_counter()
 reason = None
 try:
     load()
 except (OSError, AttributeError, AssertionError) as exc:
     library = None
     reason = type(exc).__name__
+
+load_ms = (perf_counter() - load_start) * 1000 if library else None

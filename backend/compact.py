@@ -6,14 +6,14 @@ import numpy as np
 
 
 class MiniLM:
-    def __init__(self, directory: str):
+    def __init__(self, directory: str, max_length=256):
         from tokenizers import Tokenizer
         import onnxruntime as ort
 
         root = Path(directory)
         self.tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
         self.tokenizer.enable_padding()
-        self.tokenizer.enable_truncation(max_length=256)
+        self.tokenizer.enable_truncation(max_length=max_length)
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1

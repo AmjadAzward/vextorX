@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from dotenv import load_dotenv
 
 load_dotenv(".env")
-from . import bench, ingest
+from . import bench, ingest, approximate
 from . import engine as e
 from .storage import migrate, now, store, current, workspace_root, select_workspace
 
@@ -194,7 +194,9 @@ def engines():
             if settings().engine == "mojo" and not e.library
             else e.select(settings().engine)
         ),
-        available=["numpy", "python"] + (["mojo"] if e.library else []),
+        available=["numpy", "python"]
+        + (["mojo"] if e.library else [])
+        + (["mps"] if e.gpu else []),
         mojo=e.reason or "verified",
     )
 
@@ -503,6 +505,7 @@ def delete_document(id: int):
 
 
 class Search(Input):
+    algorithm: Literal["exact", "hnsw"] = "exact"
     collection_id: int
     vector: Vector | None = None
     query: Text | None = None
@@ -533,7 +536,14 @@ def search(body: Search):
     q = resolve(body, c)
     best = []
     with store() as s:
-        for page in s.run(join, id=c["id"]).mappings().partitions(512):
+        stmt = join
+        params = {"id": c["id"]}
+        if body.algorithm == "hnsw":
+            ids = approximate.candidates(s, c, metric, q, k)
+            params.update({f"v{i}": v for i, v in enumerate(ids)})
+            bind = ",".join(f":v{i}" for i in range(len(ids))) or "NULL"
+            stmt = join.replace("order by v.id", f"and v.id in ({bind}) order by v.id")
+        for page in s.run(stmt, **params).mappings().partitions(512):
             rows = [decode(dict(r)) for r in page]
             rows = [
                 r
@@ -567,7 +577,9 @@ def search(body: Search):
             t=now(),
         )
         s.log("Search executed")
-    return dict(results=best, engine=engine, metric=metric, ms=ms)
+    return dict(
+        results=best, engine=engine, metric=metric, ms=ms, algorithm=body.algorithm
+    )
 
 
 @api.post("/search/batch")
@@ -575,10 +587,17 @@ def searches(body: Annotated[list[Search], Field(min_length=1, max_length=32)]):
     return [search(b) for b in body]
 
 
+class Projection(Search):
+    offset: int = Field(0, ge=0)
+    limit: int = Field(500, ge=1, le=1000)
+    dimensions: Literal[2, 3] = 2
+    features: bool = False
+
+
 @api.post("/projection")
-def project(body: Search):
+def project(body: Projection):
     c = collection(body.collection_id)
-    rows = vectors(c["id"], 500, 0)
+    rows = vectors(c["id"], body.limit, body.offset)
     if not rows:
         return []
     data = [r.pop("vector") for r in rows]
@@ -594,12 +613,30 @@ def project(body: Search):
         )
         data.append(q)
         rows.append(dict(id="query", metadata={}))
-    x = np.array(data)
+    x = np.array(data, dtype=np.float32)
     x -= x.mean(axis=0)
-    coords = x @ np.linalg.svd(x, full_matrices=False)[2][:2].T
+    # Randomized PCA keeps the working matrix narrow even for thousands of dimensions.
+    rank = min(32 if body.features else body.dimensions, *x.shape)
+    if min(x.shape) > rank + 8:
+        sketch = x @ np.random.default_rng(7).standard_normal(
+            (x.shape[1], rank + 8), dtype="f"
+        )
+        for _ in range(3):
+            basis = np.linalg.qr(sketch, mode="reduced")[0]
+            sketch = x @ (x.T @ basis)
+        reduced = basis.T @ x
+    else:
+        reduced = x
+    coords = x @ np.linalg.svd(reduced, full_matrices=False)[2][:rank].T
     return [
         r
-        | dict(x=float(p[0]), y=float(p[1]) if len(p) > 1 else 0, neighbor=i in nearest)
+        | dict(
+            x=float(p[0]),
+            y=float(p[1]) if len(p) > 1 else 0,
+            z=float(p[2]) if len(p) > 2 else 0,
+            neighbor=i in nearest,
+        )
+        | ({"features": p.tolist()} if body.features else {})
         for i, (r, p) in enumerate(zip(rows, coords))
     ]
 

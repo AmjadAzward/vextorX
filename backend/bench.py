@@ -23,7 +23,7 @@ class Bench(BaseModel):
     engines: list[e.Engine] = Field(
         default_factory=lambda: ["numpy", "python"] + (["mojo"] if e.library else []),
         min_length=1,
-        max_length=3,
+        max_length=4,
     )
 
 
@@ -47,18 +47,52 @@ def measure(b):
         results = []
         for name in names:
             times = []
+            validation = []
+            execution = []
+            bridge = None
+            compilation = None
+            if name == "mojo":
+                path = e.Path(e.library._name).with_name("compile-ms.txt")
+                if path.exists():
+                    compilation = float(path.read_text())
+                # Same ABI and pointer checks as a score call, with zero rows.
+                empty = np.empty(0, dtype="f")
+                query = queries[0]
+                start = perf_counter()
+                for _ in range(100):
+                    e.library.score(
+                        rows, query, empty, 0, b.dimension, e.metrics.index(b.metric)
+                    )
+                bridge = (perf_counter() - start) * 10 * b.batch
             for i in range(-b.warmup, b.iterations):
                 start = perf_counter()
+                checked = 0
+                calculated = 0
                 for q in queries:
-                    e.scores(rows, q, b.metric, name)
+                    mark = perf_counter()
+                    x, y = e.array(rows, 2), e.array(q)
+                    if x.shape[1] != len(y):
+                        raise ValueError("Dimension mismatch")
+                    mode = e.metrics.index(b.metric)
+                    mid = perf_counter()
+                    e.kernel(x, y, mode, name)
+                    checked += mid - mark
+                    calculated += perf_counter() - mid
                 if i >= 0:
                     times.append((perf_counter() - start) * 1000)
+                    validation.append(checked * 1000)
+                    execution.append(calculated * 1000)
             avg = float(np.mean(times))
             results.append(
                 dict(
                     engine=name,
                     init_ms=init,
                     total_ms=sum(times),
+                    validation_ms=float(np.mean(validation)),
+                    execution_ms=float(np.mean(execution)),
+                    bridge_estimate_ms=bridge,
+                    compilation_ms=compilation,
+                    load_verify_ms=e.load_ms if name == "mojo" else None,
                     mean_ms=avg,
                     median_ms=float(np.median(times)),
                     p95_ms=float(np.percentile(times, 95)),
