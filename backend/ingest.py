@@ -17,6 +17,14 @@ def embed(texts, model):
     if model not in models:
         raise ValueError("Model not configured")
     with lock:
+        if directory := os.environ.get("MINILM_ONNX"):
+            if model != "sentence-transformers/all-MiniLM-L6-v2":
+                raise ValueError("This host serves MiniLM only")
+            if model not in loaded:
+                from .compact import MiniLM
+
+                loaded[model] = MiniLM(directory)
+            return array(loaded[model].encode(texts), 2)
         if model not in loaded:
             from sentence_transformers import SentenceTransformer
 

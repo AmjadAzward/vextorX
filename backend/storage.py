@@ -1,4 +1,10 @@
 import os
+import hashlib
+from contextvars import ContextVar
+from pathlib import Path
+from functools import lru_cache
+from threading import Lock
+from sqlalchemy.pool import NullPool, StaticPool
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -35,13 +41,64 @@ create table settings(id integer primary key,data text)
 ]
 
 
-def migrate():
-    with db.begin() as conn:
+workspace_root = os.getenv("WORKSPACE_DIR")
+empty = create_engine(
+    "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+)
+current = ContextVar("current", default=db)
+creation_lock = Lock()
+
+
+@lru_cache(maxsize=64)
+def workspace_db(path):
+    engine = create_engine(
+        "sqlite:///" + str(path), poolclass=NullPool, connect_args={"timeout": 10}
+    )
+    event.listen(engine, "connect", connect)
+    with creation_lock:
+        migrate(engine)
+    return engine
+
+
+def select_workspace(token, write):
+    root = Path(workspace_root)
+    root.mkdir(exist_ok=True, parents=True)
+    path = root / (hashlib.sha256(token.encode()).hexdigest() + ".db")
+    if not path.exists() and not write:
+        return empty
+    if write:
+        import shutil
+
+        if shutil.disk_usage(root).free < 50_000_000 or (
+            not path.exists() and len(list(root.glob("*.db"))) >= 1500
+        ):
+            raise ValueError("Workspace storage full")
+        if path.exists() and path.stat().st_size > 12_000_000:
+            with workspace_db(path).connect() as conn:
+                used = (
+                    conn.exec_driver_sql("pragma page_count").scalar()
+                    - conn.exec_driver_sql("pragma freelist_count").scalar()
+                )
+                if (
+                    used * conn.exec_driver_sql("pragma page_size").scalar()
+                    > 12_000_000
+                ):
+                    raise ValueError(
+                        "Workspace size limit reached. Delete unused data."
+                    )
+    return workspace_db(path)
+
+
+def migrate(target=db):
+    with target.begin() as conn:
         version = conn.exec_driver_sql("pragma user_version").scalar()
         for i, script in enumerate(migrations[version:], version + 1):
             for sql in script.split(";"):
                 conn.exec_driver_sql(sql)
             conn.exec_driver_sql(f"pragma user_version={i}")
+
+
+migrate(empty)
 
 
 def now():
@@ -78,7 +135,7 @@ class Store:
 
 @contextmanager
 def store():
-    with db.begin() as conn:
+    with current.get().begin() as conn:
         yield Store(conn)
 
 

@@ -1,7 +1,6 @@
 import { mkdir, copyFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-if (process.env.VERCEL !== "1" || process.env.NEXT_PUBLIC_API_URL)
-  process.exit(0);
+if (process.env.VERCEL !== "1") process.exit(0);
 const root = "public/runtime";
 await mkdir(root + "/minilm/onnx", { recursive: true });
 await copyFile(

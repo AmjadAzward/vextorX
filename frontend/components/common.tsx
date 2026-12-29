@@ -2,14 +2,27 @@ import { useQuery } from "@tanstack/react-query";
 export const origin =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 export const api = origin + "/api/v1/";
+export const hosted = process.env.NEXT_PUBLIC_WORKSPACES === "1";
+export function workspaceKey() {
+  if (!hosted) return sessionStorage.getItem("key") || "";
+  let key = localStorage.getItem("vectorx.workspace");
+  if (!key) {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+    localStorage.setItem("vectorx.workspace", key);
+  }
+  return key;
+}
 export const metrics = ["cosine", "dot", "euclidean", "manhattan"];
 export type Row = Record<string, any>;
 export async function request(path: string, method = "GET", body?: any) {
   const form = body instanceof FormData;
   const r = await fetch(api + path, {
     method,
+    redirect: "error",
     headers: {
-      "X-API-Key": sessionStorage.getItem("key") || "",
+      "X-API-Key": workspaceKey(),
       ...(!form && body ? { "Content-Type": "application/json" } : {}),
     },
     body: form ? body : JSON.stringify(body),
@@ -29,7 +42,7 @@ export function useData(path: string) {
     queryKey: [path],
     queryFn: () => request(path),
     enabled: !!path,
-    retry: false,
+    retry: hosted ? 2 : false,
     refetchInterval: 15000,
   });
 }

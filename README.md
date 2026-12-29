@@ -2,11 +2,19 @@
 
 **Search smarter. Compute faster.**
 
-VectorX is a self-hosted semantic search console by Amjad Azward. Load documents, inspect ranked passages and compare CPU implementations on the same data. This version targets a single trusted workspace.
+VectorX is a self-hosted semantic search console by Amjad Azward. Load documents, inspect ranked passages and compare CPU implementations on the same data. Local mode targets one trusted workspace. The hosted console separates browser workspaces.
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab) ![License MIT](https://img.shields.io/badge/license-MIT-7857cf)
 
 ![VectorX dashboard showing measured local activity](docs/dashboard.png)
+
+## Live application
+
+[Console](https://vextorx.vercel.app/dashboard) · [Collections](https://vextorx.vercel.app/collections) · [API reference](https://api-production-2a3a559e.up.railway.app/docs) · [Browser-only demo](https://vextorx.vercel.app/demo)
+
+The hosted console runs on Vercel. Railway runs FastAPI, quantized MiniLM via ONNX Runtime, Mojo, NumPy and Python. A persistent volume holds a separate SQLite database for each workspace. The service may take a moment to wake up.
+
+Use non-sensitive sample files. A random key in browser local storage grants full access to your workspace. Copy it from Settings before clearing site data or switching devices. There's no password recovery. Use that key as X-API-Key with the hosted API. Anyone can start a new workspace. The browser-only demo processes text on-device and discards passages on reload.
 
 ## Quick start
 
@@ -99,9 +107,15 @@ Copy .env.example to .env for API and Compose overrides. For local Next.js set N
 docker compose up --build
 ```
 
-For Vercel select frontend as the project root and set NEXT_PUBLIC_API_URL to the HTTPS origin of a persistent API host. Set ORIGINS on the API to the exact frontend origin. Deploy the backend separately with a persistent DB_PATH, TLS proxy, API_KEY and one API process. Review [security boundaries](SECURITY.md) before deployment. Docker and hosted deployments have not been exercised locally.
+For Vercel select frontend as the project root and set NEXT_PUBLIC_API_URL to the HTTPS origin of a persistent API host. Set ORIGINS on the API to the exact frontend origin. Deploy the backend separately with a persistent DB_PATH, TLS proxy, API_KEY and one API process. Review [security boundaries](SECURITY.md) before deployment. The generic Docker Compose stack has not been tested locally. The dedicated Railway deployment uses a different Dockerfile.
 
 If a request fails, check the API origin, allowed origin, API key and model cache. For a rejected benchmark lower count, dimensions, batch or repetitions. The default cap is eight million input elements and six times that in repeated work units. Rebuild Mojo on the destination CPU if unavailable. The console shows bounded recent lists. Use API pagination for larger collections.
+
+### Hosted deployment
+
+Run `sh scripts/railway.sh` from a Railway-linked checkout with an api service and a volume mounted at /data. Set ORIGINS to your Vercel production origin, expose port 8000, and enable idle sleep. The script uploads just backend sources, pinned dependencies and kernel source. It compiles and checks Mojo on Linux x86-64-v3. Railway deploys are manual. Vercel builds frontend from main automatically. Set NEXT_PUBLIC_API_URL to the Railway origin and NEXT_PUBLIC_WORKSPACES to 1. Without an API origin Vercel serves the browser demo.
+
+The hosted API caps benchmark datasets at two million elements and checks workspace size before writes. The shared trial infrastructure has limited capacity. Back up important data independently.
 
 ## Roadmap and license
 

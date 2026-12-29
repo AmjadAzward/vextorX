@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import {
   api,
+  workspaceKey,
   Fields,
   Json,
   metrics,
@@ -479,7 +480,7 @@ export function Playground({ run }: Row) {
               signal: AbortSignal.timeout(300000),
               headers: {
                 ...init.headers,
-                "X-API-Key": sessionStorage.getItem("key") || "",
+                "X-API-Key": workspaceKey(),
                 ...JSON.parse(params.headers),
               },
             });

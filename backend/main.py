@@ -1,3 +1,5 @@
+import re
+import asyncio
 import hashlib
 import hmac
 import json
@@ -12,6 +14,8 @@ from typing import Annotated, Literal
 
 import numpy as np
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi import Security
+from fastapi.security import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -22,7 +26,7 @@ from dotenv import load_dotenv
 load_dotenv(".env")
 from . import bench, ingest
 from . import engine as e
-from .storage import migrate, now, store
+from .storage import migrate, now, store, current, workspace_root, select_workspace
 
 
 @asynccontextmanager
@@ -32,7 +36,10 @@ async def lifespan(app):
 
 
 app = FastAPI(title="VectorX", lifespan=lifespan)
-api = APIRouter(prefix="/api/v1")
+api = APIRouter(
+    prefix="/api/v1",
+    dependencies=[Security(APIKeyHeader(name="X-API-Key", auto_error=False))],
+)
 requests = deque()
 key = os.getenv("API_KEY", "")
 max_bytes = 5 * 1024 * 1024
@@ -42,7 +49,17 @@ max_bytes = 5 * 1024 * 1024
 async def protect(req: Request, call_next):
     rid = uuid.uuid4().hex
     start = time.monotonic()
-    if key and not hmac.compare_digest(
+    token = req.headers.get("x-api-key", "")
+    hosted = (
+        workspace_root
+        and req.url.path.startswith("/api/v1/")
+        and req.url.path != "/api/v1/health"
+    )
+    if hosted and not re.fullmatch("[a-f0-9]{64}", token):
+        response = JSONResponse(
+            {"detail": "Use a private 64-character hex workspace key in X-API-Key"}, 401
+        )
+    elif key and not hmac.compare_digest(
         req.headers.get("x-api-key", "").encode(), key.encode()
     ):
         response = JSONResponse({"detail": "Invalid API key"}, 401)
@@ -56,18 +73,30 @@ async def protect(req: Request, call_next):
     else:
         while requests and requests[0] < start - 60:
             requests.popleft()
-        if req.method == "POST" and len(requests) >= int(os.getenv("RATE", "90")):
+        if req.method in ("POST", "PATCH") and len(requests) >= int(
+            os.getenv("RATE", "90")
+        ):
             response = JSONResponse({"detail": "Write limit reached"}, 429)
         else:
-            if req.method == "POST":
+            if req.method in ("POST", "PATCH"):
                 requests.append(start)
-            import asyncio
-
+            marker = None
             try:
+                if hosted:
+                    target = await asyncio.to_thread(
+                        select_workspace, token, req.method in ("POST", "PATCH")
+                    )
+                    marker = current.set(target)
                 async with asyncio.timeout(300):
                     response = await call_next(req)
             except TimeoutError:
                 response = JSONResponse({"detail": "Request timed out"}, 504)
+            except ValueError as exc:
+                response = JSONResponse({"detail": str(exc)}, 422)
+            finally:
+                if marker is not None:
+                    current.reset(marker)
+    response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Request-ID"] = rid
     logging.getLogger("uvicorn.error").info(
         json.dumps(
@@ -177,6 +206,9 @@ def system():
         cpu=platform.machine(),
         python=platform.python_version(),
         models=ingest.models,
+        inference="ONNX Runtime (int8)"
+        if os.getenv("MINILM_ONNX")
+        else "Sentence Transformers",
         loaded=list(ingest.loaded),
         max_elements=bench.limit,
         **engines(),

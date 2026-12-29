@@ -174,3 +174,28 @@ def test_compute(api):
         ).status_code
         == 422
     )
+
+
+def test_workspace_isolation(monkeypatch, tmp_path):
+    import secrets
+    from backend import storage
+
+    monkeypatch.setattr(main, "workspace_root", str(tmp_path))
+    monkeypatch.setattr(storage, "workspace_root", str(tmp_path))
+    monkeypatch.setattr(main, "key", "")
+    first, second = ({"X-API-Key": secrets.token_hex(32)} for _ in range(2))
+    with TestClient(main.app, base_url="http://testserver/api/v1/") as client:
+        assert client.get("health").status_code == 200
+        assert client.get("collections").status_code == 401
+        assert (
+            client.get("collections", headers={"X-API-Key": "../invalid"}).status_code
+            == 401
+        )
+        data = dict(name="workspace test", model="manual", dimension=2)
+        assert client.post("collections", headers=first, json=data).status_code == 201
+        assert client.get("collections", headers=second).json() == []
+        assert client.delete("collections/1", headers=second).status_code == 404
+        assert client.post("collections", headers=second, json=data).status_code == 201
+        assert client.delete("collections/1", headers=second).status_code == 200
+        storage.workspace_db.cache_clear()
+        assert client.get("collections/1", headers=first).json()["name"] == data["name"]

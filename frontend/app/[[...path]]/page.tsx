@@ -31,6 +31,8 @@ import {
 import { motion } from "framer-motion";
 import {
   Fields,
+  hosted,
+  workspaceKey,
   Json,
   metrics,
   origin,
@@ -87,7 +89,12 @@ function Brand() {
 }
 export default function Page() {
   const [client] = useState(() => new QueryClient());
-  if (process.env.NEXT_PUBLIC_BROWSER_SEARCH === "1") return <BrowserSearch />;
+  const path = usePathname();
+  if (
+    process.env.NEXT_PUBLIC_BROWSER_SEARCH === "1" ||
+    (hosted && path === "/demo")
+  )
+    return <BrowserSearch />;
   return (
     <QueryClientProvider client={client}>
       <Shell />
@@ -183,10 +190,22 @@ function Shell() {
                   Create collection <ChevronRight />
                 </Link>
               </Button>{" "}
-              <Link href="/about">Architecture</Link>
+              {hosted ? (
+                <Link href="/demo">Try browser-only search</Link>
+              ) : (
+                <Link href="/about">Architecture</Link>
+              )}
             </section>
             <div className="panel">
               <h2>Live workspace</h2>
+              {hosted && (
+                <p>
+                  Your cloud workspace is linked to this browser. Save your
+                  access key in <Link href="/settings">Settings</Link> to
+                  reconnect on another device. Use sample or non-sensitive files
+                  only.
+                </p>
+              )}
               <Overview />
             </div>
             <InfoPage />
@@ -245,6 +264,61 @@ function Shell() {
   );
 }
 function Access() {
+  const [message, notify] = useState("");
+  if (hosted)
+    return (
+      <form
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          const token = String(
+            new FormData(ev.currentTarget).get("token"),
+          ).trim();
+          if (!/^[a-f0-9]{64}$/.test(token)) {
+            notify("Enter the 64-character workspace key.");
+            return;
+          }
+          localStorage.setItem("vectorx.workspace", token);
+          sessionStorage.removeItem("collection");
+          location.reload();
+        }}
+      >
+        <h2>Workspace access</h2>
+        <p>
+          This browser stores your private workspace key. Save a copy before
+          clearing browser data or switching devices. Anyone with the key can
+          read and delete your data.
+        </p>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(workspaceKey());
+              notify("Key copied. Store it securely.");
+            } catch {
+              notify("Allow clipboard access and try again.");
+            }
+          }}
+        >
+          Copy workspace key
+        </button>
+        <p aria-live="polite">{message}</p>
+        <details>
+          <summary>Use an existing workspace</summary>
+          <label>
+            Workspace key
+            <input
+              type="password"
+              autoComplete="off"
+              name="token"
+              required
+              pattern="[a-f0-9]{64}"
+            />
+          </label>
+          <button>Switch workspace</button>
+        </details>
+      </form>
+    );
+
   return (
     <form
       onSubmit={(ev) => {
@@ -285,6 +359,12 @@ function InfoPage() {
         Send an X-API-Key header on protected deployments. Use the playground to
         test requests.
       </p>
+      {hosted && (
+        <p>
+          Use the workspace key from Settings as X-API-Key. Hosted inference
+          uses quantized MiniLM on ONNX Runtime.
+        </p>
+      )}
       <a href={origin + "/docs"}>Swagger UI ↗</a>
       <h2>VectorX · MIT</h2>
       <p>
