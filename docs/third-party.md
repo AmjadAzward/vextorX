@@ -15,3 +15,5 @@ The MIT license in this repository applies to original VectorX code and sample d
 Mojo is installed separately. Review the license supplied with the exact Modular toolchain before redistribution. No compiler, model weights or compiled kernel is checked in. Review frontend transitive dependencies with `cd frontend && npm sbom --sbom-format cyclonedx` and inspect Python metadata with `uv pip show PACKAGE`.
 
 The browser demo uses Transformers.js (Apache 2.0), ONNX Runtime Web (MIT) and the [Xenova MiniLM conversion](https://huggingface.co/Xenova/all-MiniLM-L6-v2) of all-MiniLM-L6-v2 (Apache 2.0). The deployment downloads the quantized model at build time.
+
+The hosted encoder also uses the [MiniLM L3 conversion](https://huggingface.co/Xenova/paraphrase-MiniLM-L3-v2). USearch and NumKong use Apache 2.0. The browser's umap-js and @keckelt/tsne packages use MIT. Tesseract uses Apache 2.0. The pypdfium2 distribution includes Apache 2.0, BSD and bundled dependency notices. Keep these notices with redistributed binaries.

@@ -1,6 +1,5 @@
 """English OCR for image-only pages inside the limited PDF worker."""
 
-from io import BytesIO
 import os, shutil, subprocess
 
 
@@ -18,15 +17,18 @@ def recognize(data, missing):
             width, height = page.get_size()
             if not (0 < width <= 10000 and 0 < height <= 10000):
                 raise ValueError("Unsupported OCR page size")
-            bitmap = page.render(scale=min(2.5, 1800 / max(width, height)))
-            buf = BytesIO()
-            bitmap.to_pil().save(buf, format="PNG")
+            bitmap = page.render(
+                scale=min(2.5, 1800 / max(width, height)), grayscale=True
+            )
+            # Tesseract accepts raw PGM, so no intermediate image codec is needed.
+            header = f"P5\n{bitmap.width} {bitmap.height}\n255\n".encode("ascii")
+            pixels = bitmap.to_numpy().tobytes()
             bitmap.close()
             page.close()
             try:
                 result = subprocess.run(
                     ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "6"],
-                    input=buf.getvalue(),
+                    input=header + pixels,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     timeout=6,

@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from threading import Lock
 from time import perf_counter
 
@@ -52,7 +53,7 @@ def measure(b):
             bridge = None
             compilation = None
             if name == "mojo":
-                path = e.Path(e.library._name).with_name("compile-ms.txt")
+                path = Path(e.library._name).with_name("compile-ms.txt")
                 if path.exists():
                     compilation = float(path.read_text())
                 # Same ABI and pointer checks as a score call, with zero rows.

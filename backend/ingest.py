@@ -4,13 +4,14 @@ import json
 import os
 import re
 import zipfile
-from threading import Lock
+from threading import Lock, BoundedSemaphore
 
 from .engine import array
 
 models = os.getenv("MODELS", "sentence-transformers/all-MiniLM-L6-v2").split(",")
 loaded = {}
 lock = Lock()
+parser_slots = BoundedSemaphore(2)
 
 
 def embed(texts, model):
@@ -125,6 +126,8 @@ def parse(name, data):
     ext = name.rsplit(".", 1)[-1].lower()
     if ext not in ("pdf", "docx"):
         return extract(name, data)
+    if not parser_slots.acquire(timeout=10):
+        raise ValueError("Document processing is busy. Try again shortly.")
     try:
         result = subprocess.run(
             [sys.executable, "-m", "backend.parser", ext],
@@ -139,6 +142,8 @@ def parse(name, data):
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Extraction timed out") from exc
+    finally:
+        parser_slots.release()
     if result.returncode:
         raise ValueError(result.stdout.decode() or "Extraction failed")
     return result.stdout.decode()

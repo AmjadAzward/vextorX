@@ -55,9 +55,11 @@ Tested locally with Python 3.12.16, FastAPI 0.170.1, SQLAlchemy 2.1.10, NumPy 2.
 
 Auto loads the shared library only after comparing fixed-seed scores and normalization with NumPy. Without a verified library, Auto uses NumPy. An explicit unavailable selection returns an error. Rebuild the kernel before restarting the API after toolchain changes. The C ABI passes contiguous Float32 memory through ctypes. Four-lane SIMD handles complete groups and a scalar loop handles tails. Floating-point reduction order can change near ties. Verification uses absolute and relative score tolerances of 0.00002.
 
-Use the [Mojo requirements](https://mojolang.org/docs/requirements/) and [installation guide](https://mojolang.org/install/) for host compatibility. This build was verified on macOS 26.5.2 ARM64 with Apple clang 17. On Intel macOS use the reference engines or run the API and kernel on a supported Linux machine with a C linker. The default container uses NumPy. No GPU or approximate index is included.
+Use the [Mojo requirements](https://mojolang.org/docs/requirements/) and [installation guide](https://mojolang.org/install/) for host compatibility. This build was verified on macOS 26.5.2 ARM64 with Apple clang 17. On Intel macOS use the reference engines or run the API and kernel on a supported Linux machine with a C linker. The default container uses NumPy. On compatible Macs, select MPS to score vectors and normalize them on the Apple GPU through PyTorch. The API checks numerical results before advertising MPS. Auto still selects the verified Mojo CPU library or NumPy. Railway is CPU-only.
 
-Cosine and dot rank highest first. Their threshold is a minimum. Euclidean and Manhattan rank lowest first and use a maximum. A zero vector normalizes to zero and scores zero for cosine. Ties retain vector ID order. Metadata filters require exact equality for all supplied fields. The visualizer uses the first 500 stored vectors and optionally a query. PCA can distort distances. Neighbor markings use the original dimensions.
+Exact search is the default. Select HNSW for approximate cosine, dot or Euclidean retrieval. USearch builds an in-memory index on first use. The cache holds one workspace, collection version and metric at a time. Search reranks up to five times K candidates (minimum 32, bounded by collection size) and applies the requested filters. Use exact search for exhaustive filtering or Manhattan distance. HNSW accepts up to 50,000 vectors and four million elements.
+
+Cosine and dot rank highest first. Their threshold is a minimum. Euclidean and Manhattan rank lowest first and use a maximum. A zero vector normalizes to zero and scores zero for cosine. Ties retain vector ID order. Metadata filters require exact equality for all supplied fields. Browse vectors in pages of 100. The visualizer pages through the entire collection, with 100 to 1,000 vectors per view plus an optional query. It computes PCA independently for each page, using a randomized subspace for wide matrices. t-SNE and UMAP run in a browser worker on up to 32 principal components. They require at least five points and may vary between runs. All projections can distort distances. Neighbor markings use the original dimensions for the visible page. In 3D, use yaw and pitch to rotate the view.
 
 ## API examples
 
@@ -73,7 +75,7 @@ curl "$base/search" -H 'Content-Type: application/json' \
 curl "$base/benchmarks" -H 'Content-Type: application/json' -d '{"count":1000,"dimension":384}'
 ```
 
-Use TXT, Markdown, CSV, JSON, PDF or DOCX. Uploads are synchronous, one request per file. The console processes multiple files sequentially. Limits are 5 MiB, 100 PDF pages and 512 chunks per file. Size and overlap count characters. Long chunks may be truncated by the model. OCR is external. Duplicate bytes are rejected within a collection. Deleting a document removes its chunks and vectors.
+Use TXT, Markdown, CSV, JSON, PDF or DOCX. Uploads are synchronous, one request per file. The console processes multiple files sequentially. Limits are 5 MiB, 100 PDF pages and 512 chunks per file. Size and overlap count characters. Long chunks may be truncated by the model. Upload progress measures transferred bytes. Indexing starts after transfer. The Docker and Railway images include English Tesseract OCR for up to eight image-only pages within the parser time limit. For local OCR install Tesseract with English language data on PATH. Split longer scans before upload. Duplicate bytes are rejected within a collection. Deleting a document removes its chunks and vectors.
 
 The vector import endpoint accepts an array such as `[{"vector":[1,0],"model":"manual","metadata":{"group":"A"}}]` for a manual 2D collection. Keep each import below 2,000 rows and 5 MiB. Exports contain vectors, model and metadata. Back up SQLite for full document history. Supply vector instead of query for raw searches. Batch search accepts up to 32 search objects. List endpoints support limit and offset. See [OpenAPI](http://localhost:8000/openapi.json) for all routes.
 
@@ -81,7 +83,7 @@ The vector import endpoint accepts an array such as `[{"vector":[1,0],"model":"m
 
 One local Apple silicon run scored 1,000 random 384-dimensional vectors against one cosine query, seed 42, one warm-up and five timed batches. Mean batch latency was 0.224 ms for NumPy, 0.241 ms for Mojo and 19.845 ms for Python. This small sample describes that run only.
 
-The lab times validation, engine dispatch, bridge overhead and scoring together using a monotonic clock. Compilation, model loading, storage and ranking are excluded. Input initialization is reported separately. Speedup divides the first selected engine's mean by each engine's mean. RSS is a process snapshot in decimal MB. Percentiles need many samples to be useful. The dashboard measures end-to-end search work including lazy model initialization and reports requests in the last minute. Deleting a collection also deletes its search history.
+The lab reports full batch time, input initialization, validation and execution separately. Execution includes device transfers and the native call. The bridge estimate times 100 zero-row calls with the same Mojo ABI and scales the mean to the batch size. It overlaps execution. Compilation time is recorded by the build script, and startup verification is timed when the server loads the kernel. Neither enters batch latency. Model loading, storage and ranking are excluded. Speedup divides the first selected engine's mean by each engine's mean. RSS is a process snapshot in decimal MB. Percentiles need many samples to be useful. The dashboard measures end-to-end search work including lazy model initialization and reports requests in the last minute. Deleting a collection also deletes its search history.
 
 ## Commands and testing
 
@@ -97,7 +99,9 @@ The lab times validation, engine dispatch, bridge overhead and scoring together 
 | seed | `.venv/bin/python scripts/seed.py` |
 | smoke | `cd frontend && npx playwright test tests/smoke.spec.ts` |
 
-Run `cd frontend && npx playwright install chromium` once. Start both services on the default ports and run smoke against a disposable database. It writes a collection, a document, search history and a real benchmark. Backend tests use a temporary database and the real default model. Mojo tests skip if unavailable.
+Run `cd frontend && npx playwright install chromium` once. Start both services on the default ports and run smoke against a disposable database. It writes a collection, a document, search history and a real benchmark. Backend tests use a temporary database and the real default model. Mojo, MPS and OCR tests skip if the corresponding runtime is unavailable. Run `cd frontend && npx playwright test tests/explore.spec.ts` for HNSW, pagination, rotation and nonlinear projections. The standalone demo test expects DEMO_URL pointing at the deployed /demo route.
+
+For a bounded local concurrency check, run `.venv/bin/python scripts/load_check.py` against a disposable local API. It checks 40 exact searches from four clients against 500 vectors. On one Apple silicon run it took 0.30 seconds, with a 27.01 ms median and 46.65 ms p95. The test excludes document ingestion and does not establish production capacity.
 
 ## Deployment and troubleshooting
 
@@ -107,7 +111,7 @@ Copy .env.example to .env for API and Compose overrides. For local Next.js set N
 docker compose up --build
 ```
 
-For Vercel select frontend as the project root and set NEXT_PUBLIC_API_URL to the HTTPS origin of a persistent API host. Set ORIGINS on the API to the exact frontend origin. Deploy the backend separately with a persistent DB_PATH, TLS proxy, API_KEY and one API process. Review [security boundaries](SECURITY.md) before deployment. The generic Docker Compose stack has not been tested locally. The dedicated Railway deployment uses a different Dockerfile.
+For Vercel select frontend as the project root and set NEXT_PUBLIC_API_URL to the HTTPS origin of a persistent API host. Set ORIGINS on the API to the exact frontend origin. Deploy the backend separately with a persistent DB_PATH, TLS proxy, API_KEY and one API process. Review [security boundaries](SECURITY.md) before deployment. The Linux CI job starts both Compose services with health checks, checks scanned PDF extraction and concurrent search, then restarts the API and checks persisted data. The dedicated Railway deployment uses a different Dockerfile.
 
 If a request fails, check the API origin, allowed origin, API key and model cache. For a rejected benchmark lower count, dimensions, batch or repetitions. The default cap is eight million input elements and six times that in repeated work units. Rebuild Mojo on the destination CPU if unavailable. The console shows bounded recent lists. Use API pagination for larger collections.
 
@@ -115,8 +119,10 @@ If a request fails, check the API origin, allowed origin, API key and model cach
 
 Run `sh scripts/railway.sh` from a Railway-linked checkout with an api service and a volume mounted at /data. Set ORIGINS to your Vercel production origin, expose port 8000, and enable idle sleep. The script uploads just backend sources, pinned dependencies and kernel source. It compiles and checks Mojo on Linux x86-64-v3. Railway deploys are manual. Vercel builds frontend from main automatically. Set NEXT_PUBLIC_API_URL to the Railway origin and NEXT_PUBLIC_WORKSPACES to 1. Without an API origin Vercel serves the browser demo.
 
+The hosted model choices are all-MiniLM-L6-v2 and paraphrase-MiniLM-L3-v2. Both are quantized, use 384 dimensions, and are pinned by revision and artifact checksum. The backend keeps one encoder loaded at a time to bound memory. Each collection retains its selected model even when the default changes.
+
 The hosted API caps benchmark datasets at two million elements and checks workspace size before writes. The shared trial infrastructure has limited capacity. Back up important data independently.
 
 ## Roadmap and license
 
-Future work includes isolated ingestion workers, multi-user authorization and measured approximate indexing. See [contributing](CONTRIBUTING.md), [changes](CHANGELOG.md) and the [MIT license](LICENSE).
+Future work includes stronger parser isolation, account recovery and index persistence. See [contributing](CONTRIBUTING.md), [changes](CHANGELOG.md) and the [MIT license](LICENSE).

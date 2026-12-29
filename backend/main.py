@@ -15,10 +15,11 @@ from typing import Annotated, Literal
 import numpy as np
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi import Security
+from fastapi.exceptions import RequestValidationError
 from fastapi.security import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from dotenv import load_dotenv
@@ -55,6 +56,7 @@ async def protect(req: Request, call_next):
         and req.url.path.startswith("/api/v1/")
         and req.url.path != "/api/v1/health"
     )
+    writing = req.method in ("POST", "PATCH", "DELETE")
     if hosted and not re.fullmatch("[a-f0-9]{64}", token):
         response = JSONResponse(
             {"detail": "Use a private 64-character hex workspace key in X-API-Key"}, 401
@@ -71,15 +73,21 @@ async def protect(req: Request, call_next):
             {"detail": "Provide Content-Length up to 5 MiB plus framing"}, 413
         )
     else:
-        while requests and requests[0] < start - 60:
+        while requests and requests[0][0] < start - 60:
             requests.popleft()
-        if req.method in ("POST", "PATCH") and len(requests) >= int(
-            os.getenv("RATE", "90")
-        ):
-            response = JSONResponse({"detail": "Write limit reached"}, 429)
+        identity = hashlib.sha256(token.encode()).digest() if hosted else None
+        reached_limit = len(requests) >= int(os.getenv("RATE", "90"))
+        if hosted and writing:
+            reached_limit |= sum(entry[1] == identity for entry in requests) >= int(
+                os.getenv("WORKSPACE_RATE", "45")
+            )
+        if writing and reached_limit:
+            response = JSONResponse(
+                {"detail": "Write limit reached"}, 429, headers={"Retry-After": "60"}
+            )
         else:
-            if req.method in ("POST", "PATCH"):
-                requests.append(start)
+            if writing:
+                requests.append((start, identity))
             marker = None
             try:
                 if hosted:
@@ -96,6 +104,9 @@ async def protect(req: Request, call_next):
             finally:
                 if marker is not None:
                     current.reset(marker)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Request-ID"] = rid
     logging.getLogger("uvicorn.error").info(
@@ -118,6 +129,17 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+@app.exception_handler(ValidationError)
+async def rejected_input(req, exc):
+    # Keep invalid payloads and document text out of the response.
+    details = [
+        {"loc": err["loc"], "msg": err["msg"], "type": err["type"]}
+        for err in exc.errors()[:10]
+    ]
+    return JSONResponse({"detail": details}, 422)
+
+
 @app.exception_handler(ValueError)
 async def invalid(req, exc):
     return JSONResponse({"detail": str(exc)}, 422)
@@ -125,7 +147,10 @@ async def invalid(req, exc):
 
 @app.exception_handler(RuntimeError)
 async def unavailable(req, exc):
-    return JSONResponse({"detail": str(exc)}, 503)
+    return JSONResponse(
+        {"detail": "Processing unavailable. Check model and runtime configuration."},
+        503,
+    )
 
 
 @app.exception_handler(IntegrityError)
@@ -191,7 +216,8 @@ def engines():
     return dict(
         active=(
             "unavailable"
-            if settings().engine == "mojo" and not e.library
+            if (settings().engine == "mojo" and not e.library)
+            or (settings().engine == "mps" and not e.gpu)
             else e.select(settings().engine)
         ),
         available=["numpy", "python"]

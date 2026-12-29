@@ -259,15 +259,37 @@ def test_scan():
 
     if not shutil.which("tesseract"):
         pytest.skip("Install Tesseract with English data")
-    from PIL import Image, ImageDraw, ImageFont
+    from pathlib import Path
 
-    scan = Image.new("RGB", (1100, 300), "white")
-    ImageDraw.Draw(scan).text(
-        (40, 70),
-        "Vector search engine",
-        fill="black",
-        font=ImageFont.load_default(size=64),
-    )
-    buf = io.BytesIO()
-    scan.save(buf, format="PDF", resolution=140)
-    assert "search" in ingest.parse("scan.pdf", buf.getvalue()).lower()
+    data = Path(__file__).with_name("scan.pdf").read_bytes()
+    assert "search" in ingest.parse("scan.pdf", data).lower()
+
+
+def test_hosted_throttle_and_validation(monkeypatch, tmp_path):
+    from backend import storage
+    import secrets
+    from collections import deque
+
+    monkeypatch.setattr(main, "workspace_root", str(tmp_path))
+    monkeypatch.setattr(storage, "workspace_root", str(tmp_path))
+    monkeypatch.setattr(main, "key", "")
+    monkeypatch.setattr(main, "requests", deque())
+    monkeypatch.setenv("WORKSPACE_RATE", "1")
+    with TestClient(main.app, base_url="http://testserver/api/v1/") as client:
+        first = {"X-API-Key": secrets.token_hex(32)}
+        second = {"X-API-Key": secrets.token_hex(32)}
+        result = client.post(
+            "search", json={"collection_id": "private data"}, headers=first
+        )
+        assert result.status_code == 422 and "private data" not in result.text
+        assert result.headers["cache-control"] == "private, no-store"
+        assert result.headers["x-content-type-options"] == "nosniff"
+        assert client.post("search", headers=first, json={}).status_code == 429
+        assert client.post("search", headers=second, json={}).status_code == 422
+        assert client.get("collections", headers=first).status_code == 200
+        assert (
+            "access-control-allow-origin"
+            not in client.get(
+                "collections", headers=first | {"Origin": "https://untrusted.invalid"}
+            ).headers
+        )
