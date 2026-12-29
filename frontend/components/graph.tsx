@@ -74,8 +74,14 @@ export function relationGraph(rows: Row[]) {
   }
   return { nodes, edges };
 }
-export function Graph({ collection }: { collection: Row }) {
-  const [rows, fill] = useState<Row[]>([]);
+export function Graph({
+  collection,
+  sample,
+}: {
+  collection: Row;
+  sample?: Row[];
+}) {
+  const [rows, fill] = useState<Row[]>(sample || []);
   const [message, say] = useState("");
   const [chosen, select] = useState(0);
   const [minimum, filter] = useState(0);
@@ -99,34 +105,36 @@ export function Graph({ collection }: { collection: Row }) {
     .sort((a, b) => b.score - a.score);
   const focus = nodes[chosen];
   return (
-    <details>
+    <details open={!!sample}>
       <summary>3D knowledge graph · Document similarity</summary>
       <p>
         Each node represents a document or an imported vector. Links show the
         three closest neighbors per node by cosine similarity. Drag to rotate.
         Select a node to inspect its connections.
       </p>
-      <button
-        type="button"
-        onClick={async () => {
-          say("Mapping…");
-          try {
-            const data = await request(
-              "collections/" +
-                collection.id +
-                "/vectors?limit=" +
-                Math.min(300, Math.floor(500000 / collection.dimension)),
-            );
-            fill(data);
-            select(0);
-            say(data.length ? "" : "Add documents or vectors first.");
-          } catch (e) {
-            say(String(e));
-          }
-        }}
-      >
-        Map connections
-      </button>
+      {!sample && (
+        <button
+          type="button"
+          onClick={async () => {
+            say("Mapping…");
+            try {
+              const data = await request(
+                "collections/" +
+                  collection.id +
+                  "/vectors?limit=" +
+                  Math.min(300, Math.floor(500000 / collection.dimension)),
+              );
+              fill(data);
+              select(0);
+              say(data.length ? "" : "Add documents or vectors first.");
+            } catch (e) {
+              say(String(e));
+            }
+          }}
+        >
+          Map connections
+        </button>
+      )}
       {message && <p>{message}</p>}
       {focus && (
         <>

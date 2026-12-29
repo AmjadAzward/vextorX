@@ -196,7 +196,10 @@ function Shell() {
                 </Link>
               </Button>{" "}
               {hosted ? (
-                <Link href="/demo">Try browser-only search</Link>
+                <>
+                  <Link href="/showcase">Explore live sample data</Link>
+                  <Link href="/demo">Try browser-only search</Link>
+                </>
               ) : (
                 <Link href="/about">Architecture</Link>
               )}
@@ -532,7 +535,10 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
       )}
       <fieldset disabled={!!busy}>
         {page === "dashboard" ? (
-          <Overview />
+          <>
+            {hosted && <Link href="/showcase">Explore live sample data →</Link>}
+            <Overview />
+          </>
         ) : page === "collections" ? (
           <>
             <form

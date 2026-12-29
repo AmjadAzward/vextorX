@@ -10,6 +10,11 @@ VectorX is a self-hosted semantic search console by Amjad Azward. Load documents
 
 ## Live application
 
+**[Open the live sample collection](https://vextorx.vercel.app/showcase)** to try hybrid search and the interactive graph without creating a workspace. The 12 fictional Luma Island reports are indexed in a dedicated Railway database. Ask “What happened to camera RC-07?” and expand **Why this result?** to see how the camera report ranked.
+
+For a separate deployment, generate a fresh 64-character lowercase hexadecimal workspace key. Set it as the server-only secret `VECTORX_SHOWCASE_KEY` in the frontend deployment and your seeding shell. Set `API_URL` in the shell to the same trusted HTTPS origin as `NEXT_PUBLIC_API_URL`. Run `.venv/bin/python scripts/seed_showcase.py` once against an empty hosted workspace. Repeated runs skip identical documents. Reserve this workspace for public samples only. The showcase reads collection 1 and accepts text searches. It never needs a visitor’s workspace key.
+
+
 [Studio](https://vextorx.vercel.app/studio) · [Console](https://vextorx.vercel.app/dashboard) · [Collections](https://vextorx.vercel.app/collections) · [API reference](https://api-production-2a3a559e.up.railway.app/docs) · [Browser-only demo](https://vextorx.vercel.app/demo)
 
 The hosted console runs on Vercel. Railway runs FastAPI, quantized MiniLM via ONNX Runtime, Mojo, NumPy and Python. A persistent volume holds a separate SQLite database for each workspace. The service may take a moment to wake up.
