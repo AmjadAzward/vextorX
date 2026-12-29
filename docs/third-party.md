@@ -19,3 +19,5 @@ The browser demo uses Transformers.js (Apache 2.0), ONNX Runtime Web (MIT) and t
 The hosted encoder also uses the [MiniLM L3 conversion](https://huggingface.co/Xenova/paraphrase-MiniLM-L3-v2). USearch and NumKong use Apache 2.0. The browser's umap-js and @keckelt/tsne packages use MIT. Tesseract uses Apache 2.0. The pypdfium2 distribution includes Apache 2.0, BSD and bundled dependency notices. Keep these notices with redistributed binaries.
 
 Studio optionally downloads [FLAN-T5 Small](https://huggingface.co/Xenova/flan-t5-small) and [CLIP ViT-B/32](https://huggingface.co/Xenova/clip-vit-base-patch32) ONNX model files from Hugging Face at runtime. The worker specifies the revisions. Review the upstream model cards and terms before deploying or redistributing these models.
+
+PDF previews use Mozilla PDF.js (pdfjs-dist, Apache 2.0). The build copies its worker, fonts, character maps and WebAssembly resources into the frontend runtime.

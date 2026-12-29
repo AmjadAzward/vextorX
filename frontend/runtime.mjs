@@ -1,4 +1,4 @@
-import { mkdir, copyFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, copyFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
 const root = "public/runtime";
@@ -13,6 +13,15 @@ for (const ext of ["mjs", "wasm"]) {
     "node_modules/onnxruntime-web/dist/" + name,
     root + "/" + name,
   );
+}
+await copyFile(
+  "node_modules/pdfjs-dist/build/pdf.worker.min.mjs",
+  root + "/pdf.worker.mjs",
+);
+for (const dir of ["standard_fonts", "wasm", "cmaps"]) {
+  await cp("node_modules/pdfjs-dist/" + dir, root + "/" + dir, {
+    recursive: true,
+  });
 }
 if (process.env.VERCEL !== "1") process.exit(0);
 const base =

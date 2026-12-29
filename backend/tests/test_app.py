@@ -384,3 +384,23 @@ def test_hybrid_and_snapshot(api, monkeypatch):
         assert not s.all("select * from graph_cache where collection_id=:id", id=cid)
         assert not s.all("select rowid from passages where passages match 'EX709'")
     api.delete(f"collections/{cid}").raise_for_status()
+
+
+def test_recall_report(api):
+    path = "benchmarks/recall"
+    args = {"seed": 17, "count": 150, "dimension": 32, "queries": 6, "k": 5}
+    result = api.post(path, json=args).raise_for_status().json()
+    assert result["config"] == args
+    assert len(result["samples"]) == 6
+    assert result["sha256"] == api.post(path, json=args).json()["sha256"]
+    assert result["sha256"] != api.post(path, json=args | {"seed": 18}).json()["sha256"]
+    assert result["summary"][0]["recall"] == 1
+    hits = sum(row["hits"] for row in result["samples"])
+    assert result["summary"][1]["recall"] == hits / 30
+    assert 0 < hits <= 30
+    assert (
+        api.post(
+            path, json={"count": 5000, "dimension": 384, "queries": 50}
+        ).status_code
+        == 422
+    )

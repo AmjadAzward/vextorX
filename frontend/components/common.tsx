@@ -171,6 +171,8 @@ export function Pager({
   );
 }
 
+// Retain at most three local PDF handles until reload, keyed by file digest.
+export const recentPdfs = new Map<string, File>();
 export function uploadDocument(
   path: string,
   file: File,
@@ -194,8 +196,14 @@ export function uploadDocument(
     xhr.ontimeout = () => reject(Error("Upload timed out"));
     xhr.onerror = () => reject(Error("Could not reach the upload service"));
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (file.name.toLowerCase().endsWith(".pdf") && xhr.response?.digest) {
+          recentPdfs.set(xhr.response.digest, file);
+          if (recentPdfs.size > 3)
+            recentPdfs.delete(recentPdfs.keys().next().value!);
+        }
+        resolve();
+      } else
         reject(
           Error(
             file.name + " · " + (xhr.response?.detail || "HTTP " + xhr.status),

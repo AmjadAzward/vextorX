@@ -734,6 +734,11 @@ def project(body: Projection):
     ]
 
 
+@api.post("/benchmarks/recall")
+def compare_recall(body: bench.Recall):
+    return bench.recall(body, settings().benchmark_limit)
+
+
 @api.post("/benchmarks", status_code=201)
 def run(body: bench.Bench):
     if body.count * body.dimension > settings().benchmark_limit:

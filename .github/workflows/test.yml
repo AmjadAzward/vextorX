@@ -21,7 +21,7 @@ jobs:
           npm --prefix frontend start &
           curl --retry 10 --retry-connrefused http://localhost:8000/api/v1/health
           make smoke
-          cd frontend && npx playwright test tests/explore.spec.ts
+          cd frontend && npx playwright test tests/explore.spec.ts tests/insights.spec.ts
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 25

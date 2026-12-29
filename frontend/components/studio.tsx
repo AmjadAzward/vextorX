@@ -1,3 +1,4 @@
+import { Passage } from "./passages";
 import { evidence } from "./evidence";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -299,7 +300,11 @@ function Session({
                   <summary>
                     [{j + 1}] {r.source} · passage {r.position + 1}
                   </summary>
-                  <p>{r.content}</p>
+                  <Passage
+                    row={r}
+                    query={turn.query}
+                    answer={j === turn.source - 1 ? turn.answer : ""}
+                  />
                 </details>
               ),
             )}

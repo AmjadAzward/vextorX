@@ -45,6 +45,24 @@ First use downloads roughly 90 MB for answers and 150 MB for both CLIP encoders.
 
 Hybrid mode takes up to 32 literal query terms and the top `max(50, 5 × k)` eligible candidates from each ranking. Each appearance contributes `1 / (60 + rank)`. Leave the distance threshold blank. SQL triggers keep the keyword index in sync. SQLite must have FTS5 enabled. Startup migrates existing databases and indexes existing chunks. Back up your database before upgrading.
 
+### Investigate a result
+
+- In [Search](https://vextorx.vercel.app/search), expand **Why this result?** to see how the metric or rank fusion determined the order. Highlighted words show literal overlap. They do not measure how much an individual word influenced an embedding.
+- Choose **Preview PDF** under a Search or Studio passage. This tab remembers the last three PDFs uploaded from Documents until reload. Otherwise, select the original file. The browser checks its SHA-256 digest against the indexed document before opening it locally. PDF.js estimates the best page and highlights matching words on its text layer. Scans without a text layer keep highlights in the extracted passage. Use the page controls to check ambiguous matches.
+- In [Visualizer](https://vextorx.vercel.app/visualizer), open **3D knowledge graph** and click **Map connections**. Drag to rotate, choose a node and adjust the minimum cosine. Each document uses a normalized sum of sampled chunk vectors. Imported vectors form individual nodes. The graph combines the three strongest neighbors per node, so a popular node can have more than three links. Edges indicate similarity only. For responsiveness, the view samples the first 300 vectors or 500,000 coordinates, whichever comes first, and displays at most 48 nodes.
+
+![Document connections and similarity scores](docs/connections.png)
+
+### Measuring retrieval quality
+
+Open [Benchmarks](https://vextorx.vercel.app/benchmarks) and expand **Retrieval quality**. Change the seed or dataset size, select **Measure recall** and export the run. The API also accepts the following request against a default local instance.
+
+```sh
+curl http://localhost:8000/api/v1/benchmarks/recall -H 'Content-Type: application/json' -d '{"count":1000,"dimension":128,"queries":16,"k":10,"seed":42}'
+```
+
+NumPy exhaustive cosine search supplies the reference top K. USearch HNSW selects up to five times K candidates with a minimum of 32, bounded by collection size. NumPy reranks these candidates. Recall is the fraction of reference neighbors recovered across all queries. The JSON includes individual timings, median and p95, index build time, package versions and a digest of the generated float32 data, including one warm-up query. The same seed reproduces input data with the same generator and environment. Latency varies. This synthetic test measures approximate retrieval accuracy and excludes document ingestion, model inference, storage and networking.
+
 ### Hosted sign-in
 
 Under **Settings → Passkey accounts**, create a new account with a discoverable passkey that supports WebAuthn PRF. The passkey derives a workspace key for this site. It opens a separate database and leaves your original data in place. Sign out to return to the original browser workspace. Passkey sessions use tab storage. A copied key still grants full access. Keep a secure backup. The account name is a label in your passkey manager. There is no email login or recovery service.

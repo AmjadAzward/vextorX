@@ -1,4 +1,6 @@
 "use client";
+import { Graph } from "../../components/graph";
+import { Compare, Explained } from "../../components/insights";
 import { Studio } from "../../components/studio";
 import { Accounts } from "../../components/accounts";
 import { Sparkles } from "lucide-react";
@@ -718,7 +720,12 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
                     threshold:
                       query.threshold === "" ? null : Number(query.threshold),
                     filters: JSON.parse(query.filters),
-                  }),
+                  }).then((data) => ({
+                    ...data,
+                    input: c.model === "manual" ? "" : query.query,
+                    distance: query.metric,
+                    cutoff: query.threshold,
+                  })),
                 );
               }}
             >
@@ -772,14 +779,7 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
                     <code>
                       {result.metric} {r.score.toFixed(5)}
                     </code>
-                    {r.lexical_rank && (
-                      <small>
-                        Keyword rank {r.lexical_rank} · Semantic rank{" "}
-                        {r.dense_rank || "outside shortlist"}
-                      </small>
-                    )}
-                    <p>{r.content}</p>
-                    <pre>{JSON.stringify(r.metadata)}</pre>
+                    <Explained hit={r} result={result} />
                   </article>
                 ))}
                 <details>
@@ -807,9 +807,15 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
         ) : page === "activity" ? (
           <Table rows={log.data} />
         ) : page === "benchmarks" ? (
-          <Lab sys={sys} run={run} remove={remove} />
+          <>
+            <Compare />
+            <Lab sys={sys} run={run} remove={remove} />
+          </>
         ) : page === "visualizer" ? (
-          <Projection collection={c} run={run} />
+          <>
+            <Graph collection={c} />
+            <Projection collection={c} run={run} />
+          </>
         ) : page === "api-playground" ? (
           <Playground run={run} />
         ) : (

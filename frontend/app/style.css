@@ -476,3 +476,66 @@ fieldset {
   font-size: 12px;
   padding-top: 8px;
 }
+.network {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(200px, 1fr);
+  gap: 18px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.network svg {
+  width: 100%;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--accent) 9%, var(--panel)),
+    var(--bg)
+  );
+}
+.network svg:active {
+  cursor: grabbing;
+}
+.network g {
+  cursor: pointer;
+}
+.network g:focus circle {
+  stroke: var(--accent);
+  stroke-width: 4;
+}
+.network button {
+  width: 100%;
+  justify-content: space-between;
+  margin: 6px 0;
+  text-align: left;
+}
+.network section {
+  min-width: 0;
+  max-height: 480px;
+  overflow: auto;
+}
+.paper {
+  margin: 14px 0;
+}
+.paper canvas {
+  max-width: 100%;
+  height: auto;
+  margin-top: 10px;
+  background: white;
+}
+.paper .actions {
+  flex-wrap: wrap;
+}
+mark {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 3px;
+}
+@media (max-width: 800px) {
+  .network {
+    grid-template-columns: 1fr;
+  }
+}

@@ -111,3 +111,76 @@ def measure(b):
 
 if __name__ == "__main__":
     print(measure(Bench()))
+
+
+class Recall(BaseModel):
+    count: int = Field(1000, ge=100, le=5000)
+    dimension: int = Field(128, ge=16, le=384)
+    k: int = Field(10, ge=1, le=25)
+    queries: int = Field(16, ge=5, le=50)
+    seed: int = Field(42, ge=0, le=2**32 - 1)
+
+
+def recall(config, cap):
+    """Compare in-memory cosine retrieval on the same seeded queries."""
+    from usearch.index import Index
+    from importlib.metadata import version
+    import hashlib
+
+    n, d, k = config.count, config.dimension, config.k
+    if n * d > cap or n * d * config.queries > 32_000_000:
+        raise ValueError("Reduce vectors, dimensions or query count")
+    if not busy.acquire(False):
+        raise ValueError("Benchmark already running")
+    try:
+        rng = np.random.default_rng(config.seed)
+        points = rng.standard_normal((n + config.queries + 1, d), dtype=np.float32)
+        rows, queries = points[:n], points[n:]
+        start = perf_counter()
+        index = Index(
+            ndim=d, metric="cos", dtype="f32", connectivity=16, expansion_search=96
+        )
+        index.add(np.arange(n, dtype=np.uint64), rows, threads=1)
+        build = (perf_counter() - start) * 1000
+        samples = []
+        for i, q in enumerate(queries):
+            start = perf_counter()
+            exact = e.top(e.kernel(rows, q, 0, "numpy"), "cosine", k)
+            mid = perf_counter()
+            candidates = index.search(q, min(n, max(32, k * 5)), threads=1).keys
+            reranked = candidates[
+                e.top(e.kernel(rows[candidates], q, 0, "numpy"), "cosine", k)
+            ]
+            end = perf_counter()
+            if i:
+                samples.append(
+                    {
+                        "exact_ms": (mid - start) * 1000,
+                        "hnsw_ms": (end - mid) * 1000,
+                        "hits": len(set(exact) & set(reranked)),
+                    }
+                )
+        summary = []
+        for method in ("exact", "hnsw"):
+            times = [s[method + "_ms"] for s in samples]
+            summary.append(
+                {
+                    "method": method,
+                    "recall": 1.0
+                    if method == "exact"
+                    else sum(s["hits"] for s in samples) / (k * len(samples)),
+                    "median_ms": float(np.median(times)),
+                    "p95_ms": float(np.percentile(times, 95)),
+                }
+            )
+        return {
+            "config": config.model_dump(),
+            "sha256": hashlib.sha256(points.tobytes()).hexdigest(),
+            "numpy": np.__version__,
+            "usearch": version("usearch"),
+            "build_ms": build,
+            "summary": summary,
+            "samples": samples,
+        }
+    finally:
+        busy.release()
