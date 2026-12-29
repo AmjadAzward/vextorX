@@ -14,6 +14,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: make setup
       - run: make test build
+      - run: .venv/bin/python -m sdk.check
       - run: cd frontend && npx playwright install --with-deps chromium
       - run: |
           .venv/bin/python -m uvicorn backend.main:app &

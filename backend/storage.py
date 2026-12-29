@@ -37,7 +37,14 @@ create table benchmarks(id integer primary key autoincrement,config text,created
 create table results(run integer references benchmarks on delete cascade,engine text,data text,primary key(run,engine));
 create table activity(id integer primary key,action text,created text,total integer);
 create table settings(id integer primary key,data text)
-"""
+""",
+    """
+create table graph_cache(slot integer primary key, collection_id integer references collections on delete cascade, version text, metric text, digest text, graph blob);
+create virtual table passages using fts5(content,content='chunks',content_rowid='id');
+insert into passages(passages) values('rebuild');
+create trigger passage_added after insert on chunks begin insert into passages(rowid,content) values(new.id,new.content); end;
+create trigger passage_removed after delete on chunks begin insert into passages(passages,rowid,content) values('delete',old.id,old.content); end
+""",
 ]
 
 
@@ -91,9 +98,10 @@ def select_workspace(token, write):
 
 def migrate(target=db):
     with target.begin() as conn:
+        conn.exec_driver_sql("begin immediate")
         version = conn.exec_driver_sql("pragma user_version").scalar()
         for i, script in enumerate(migrations[version:], version + 1):
-            for sql in script.split(";"):
+            for sql in script.split(";\n"):
                 conn.exec_driver_sql(sql)
             conn.exec_driver_sql(f"pragma user_version={i}")
 
@@ -125,6 +133,7 @@ class Store:
 
     def log(self, action, cid=None):
         if cid:
+            self.run("delete from graph_cache where collection_id=:id", id=cid)
             self.run("update collections set updated=:t where id=:id", t=now(), id=cid)
         self.run(
             "insert into activity(action,created,total) select :a,:t,count(*) from vectors",

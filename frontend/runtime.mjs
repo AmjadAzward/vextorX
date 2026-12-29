@@ -1,6 +1,6 @@
 import { mkdir, copyFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-if (process.env.VERCEL !== "1") process.exit(0);
+
 const root = "public/runtime";
 await mkdir(root + "/minilm/onnx", { recursive: true });
 await copyFile(
@@ -14,6 +14,7 @@ for (const ext of ["mjs", "wasm"]) {
     root + "/" + name,
   );
 }
+if (process.env.VERCEL !== "1") process.exit(0);
 const base =
   "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9/";
 await Promise.all(

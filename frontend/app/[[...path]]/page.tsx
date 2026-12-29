@@ -1,4 +1,7 @@
 "use client";
+import { Studio } from "../../components/studio";
+import { Accounts } from "../../components/accounts";
+import { Sparkles } from "lucide-react";
 import { Projection } from "../../components/projection";
 import BrowserSearch from "../../components/browser-search";
 import { useState, useEffect, useRef } from "react";
@@ -52,6 +55,7 @@ const routes = [
   "collections",
   "documents",
   "search",
+  "studio",
   "benchmarks",
   "visualizer",
   "activity",
@@ -65,6 +69,7 @@ const icons = [
   Database,
   FileText,
   Search,
+  Sparkles,
   ChartNoAxesCombined,
   Orbit,
   Activity,
@@ -275,12 +280,14 @@ function Access() {
             notify("Enter the 64-character workspace key.");
             return;
           }
+          sessionStorage.removeItem("passkey");
           localStorage.setItem("vectorx.workspace", token);
           sessionStorage.removeItem("collection");
           location.reload();
         }}
       >
         <h2>Workspace access</h2>
+        <Accounts />
         <p>
           This browser stores your private workspace key. Save a copy before
           clearing browser data or switching devices. Anyone with the key can
@@ -413,7 +420,7 @@ function Workspace({ page, id, sys }: { page: string; id: number; sys: Row }) {
         <Link href="/collections">Choose or create a collection →</Link>
       ) : (
         <Content
-          key={current?.id}
+          key={page === "studio" ? "studio" : current?.id}
           {...{ page, id, sys, current, list, cfg: settings.data }}
         />
       )}
@@ -509,7 +516,8 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
     metric: metrics,
     model: sys.models,
     engine: engines,
-    algorithm: ["exact", "hnsw"],
+    algorithm:
+      c?.model === "manual" ? ["exact", "hnsw"] : ["exact", "hnsw", "hybrid"],
   };
   const err = docs.error || vectors.error || log.error;
   return (
@@ -692,6 +700,8 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
             />
             {result && <Json value={result} />}
           </>
+        ) : page === "studio" ? (
+          <Studio list={list} />
         ) : page === "search" ? (
           <>
             <form
@@ -729,6 +739,12 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
                 options={options}
                 names={Object.keys(query).slice(1)}
               />
+              {query.algorithm === "hybrid" && (
+                <p>
+                  Reciprocal rank fusion combines semantic similarity and BM25
+                  keyword ranks. Leave threshold blank.
+                </p>
+              )}
               {query.algorithm === "hnsw" && (
                 <p>
                   HNSW searches approximate candidates before applying filters.
@@ -756,6 +772,12 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
                     <code>
                       {result.metric} {r.score.toFixed(5)}
                     </code>
+                    {r.lexical_rank && (
+                      <small>
+                        Keyword rank {r.lexical_rank} · Semantic rank{" "}
+                        {r.dense_rank || "outside shortlist"}
+                      </small>
+                    )}
                     <p>{r.content}</p>
                     <pre>{JSON.stringify(r.metadata)}</pre>
                   </article>

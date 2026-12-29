@@ -431,3 +431,48 @@ fieldset {
 .kpis b {
   text-transform: none;
 }
+.studio-tabs {
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.studio-tabs button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.studio-intro {
+  background: linear-gradient(
+    110deg,
+    var(--panel) 48%,
+    color-mix(in srgb, var(--accent) 15%, var(--panel))
+  );
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 24px;
+  margin: 18px 0;
+}
+.studio-intro small {
+  color: var(--cyan);
+  letter-spacing: 0.1em;
+}
+.studio-intro p {
+  max-width: 65ch;
+}
+.studio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.studio-grid img {
+  border-radius: 10px;
+  width: 100%;
+  height: 150px;
+  object-fit: contain;
+  background: var(--card);
+}
+.studio-grid figcaption {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding-top: 8px;
+}

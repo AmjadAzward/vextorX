@@ -551,7 +551,7 @@ def delete_document(id: int):
 
 
 class Search(Input):
-    algorithm: Literal["exact", "hnsw"] = "exact"
+    algorithm: Literal["exact", "hnsw", "hybrid"] = "exact"
     collection_id: int
     vector: Vector | None = None
     query: Text | None = None
@@ -571,6 +571,43 @@ def resolve(b, c):
     return q
 
 
+def fuse(s, body, best, k, depth):
+    # Only literal tokens enter MATCH. Use the same eligible set as dense search.
+    tokens = list(dict.fromkeys(re.findall(r"[^\W_]+", body.query.lower())))[:32]
+    expr = " OR ".join('"' + t + '"' for t in tokens)
+    ranked = {
+        r["id"]: r | dict(dense_rank=i, fusion=1 / (60 + i))
+        for i, r in enumerate(best, 1)
+    }
+    if expr:
+        sql = """select v.id,v.metadata,d.name source,d.id document_id,h.position,h.content,
+        bm25(passages) relevance from passages join chunks h on h.id=passages.rowid
+        join vectors v on v.chunk_id=h.id join documents d on d.id=h.document_id
+        where passages match :expr and v.collection_id=:cid order by relevance,v.id"""
+        rank = 0
+        for row in s.run(sql, expr=expr, cid=body.collection_id).mappings():
+            r = decode(dict(row))
+            if not all(
+                key in r["metadata"] and r["metadata"][key] == value
+                for key, value in body.filters.items()
+            ):
+                continue
+            rank += 1
+            match = ranked.setdefault(r["id"], r | dict(fusion=0, score=None))
+            match.update(
+                lexical_rank=rank,
+                bm25=-r["relevance"],
+                fusion=match["fusion"] + 1 / (60 + rank),
+            )
+            if rank >= depth:
+                break
+    result = sorted(ranked.values(), key=lambda r: (-r["fusion"], r["id"]))[:k]
+    for r in result:
+        r["dense_score"] = r["score"]
+        r["score"] = r.pop("fusion")
+    return result
+
+
 @api.post("/search")
 def search(body: Search):
     start = time.perf_counter()
@@ -579,6 +616,10 @@ def search(body: Search):
     engine = e.select(body.engine or cfg.engine)
     metric = body.metric or c["metric"]
     k = body.k or cfg.k
+    hybrid = body.algorithm == "hybrid"
+    if hybrid and (not body.query or body.threshold is not None):
+        raise ValueError("Hybrid requires a text query and no distance threshold")
+    depth = max(50, k * 5) if hybrid else k
     q = resolve(body, c)
     best = []
     with store() as s:
@@ -606,11 +647,13 @@ def search(body: Search):
             )
             best.extend(
                 rows[i] | dict(score=float(values[i]))
-                for i in e.top(values, metric, k, body.threshold)
+                for i in e.top(values, metric, depth, body.threshold)
             )
             best = sorted(
                 best, key=lambda r: r["score"], reverse=metric in e.metrics[:2]
-            )[:k]
+            )[:depth]
+        if hybrid:
+            best = fuse(s, body, best, k, depth)
     ms = (time.perf_counter() - start) * 1000
     with store() as s:
         s.run(
@@ -624,7 +667,11 @@ def search(body: Search):
         )
         s.log("Search executed")
     return dict(
-        results=best, engine=engine, metric=metric, ms=ms, algorithm=body.algorithm
+        results=best,
+        engine=engine,
+        metric="rrf" if hybrid else metric,
+        ms=ms,
+        algorithm=body.algorithm,
     )
 
 

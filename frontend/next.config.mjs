@@ -23,6 +23,16 @@ export default {
           },
         ],
       },
+      {
+        source: "/studio-worker.js",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value:
+              "connect-src 'self' https://huggingface.co https://*.hf.co; worker-src 'self' blob:",
+          },
+        ],
+      },
     ];
   },
   env: {

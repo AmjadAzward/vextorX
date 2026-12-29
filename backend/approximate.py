@@ -1,6 +1,8 @@
 """Bounded HNSW candidate generation followed by exact metric reranking."""
 
 from threading import Lock
+import hashlib
+import os
 import numpy as np
 from usearch.index import Index
 
@@ -34,14 +36,49 @@ def candidates(store, collection, metric, query, k):
                 connectivity=16,
                 expansion_search=96,
             )
-            for page in store.run(
-                "select id,data from vectors where collection_id=:id order by id",
+            snapshot = store.run(
+                "select digest,graph from graph_cache where collection_id=:id and version=:v and metric=:m",
                 id=collection["id"],
-            ).partitions(256):
-                data = np.stack([np.frombuffer(row.data, dtype="<f4") for row in page])
-                idx.add(
-                    np.array([row.id for row in page], dtype=np.uint64), data, threads=1
-                )
+                v=collection["updated"],
+                m=metric,
+            ).first()
+            restored = False
+            if (
+                snapshot
+                and hashlib.sha256(snapshot.graph).hexdigest() == snapshot.digest
+            ):
+                try:
+                    idx.load(snapshot.graph)
+                    restored = len(idx) == collection["count"]
+                except (ValueError, RuntimeError):
+                    pass
+            if not restored:
+                for page in store.run(
+                    "select id,data from vectors where collection_id=:id order by id",
+                    id=collection["id"],
+                ).partitions(256):
+                    data = np.stack(
+                        [np.frombuffer(row.data, dtype="<f4") for row in page]
+                    )
+                    idx.add(
+                        np.array([row.id for row in page], dtype=np.uint64),
+                        data,
+                        threads=1,
+                    )
+                graph = idx.save()
+                used = (
+                    store.run("pragma page_count").scalar()
+                    - store.run("pragma freelist_count").scalar()
+                ) * store.run("pragma page_size").scalar()
+                if not os.getenv("WORKSPACE_DIR") or used + len(graph) < 11_000_000:
+                    store.run(
+                        "insert or replace into graph_cache values(1,:id,:v,:m,:digest,:graph)",
+                        id=collection["id"],
+                        v=collection["updated"],
+                        m=metric,
+                        digest=hashlib.sha256(graph).hexdigest(),
+                        graph=graph,
+                    )
             _cached = (key, idx)
         idx = _cached[1]
         return (

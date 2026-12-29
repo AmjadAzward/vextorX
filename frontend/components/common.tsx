@@ -5,6 +5,8 @@ export const api = origin + "/api/v1/";
 export const hosted = process.env.NEXT_PUBLIC_WORKSPACES === "1";
 export function workspaceKey() {
   if (!hosted) return sessionStorage.getItem("key") || "";
+  const signed = sessionStorage.getItem("passkey");
+  if (signed) return signed;
   let key = localStorage.getItem("vectorx.workspace");
   if (!key) {
     key = Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>

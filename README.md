@@ -1,6 +1,6 @@
 # VectorX
 
-**Search smarter. Compute faster.**
+**Search documents and photos, trace answers to passages, and measure the code that ranks them.**
 
 VectorX is a self-hosted semantic search console by Amjad Azward. Load documents, inspect ranked passages and compare CPU implementations on the same data. Local mode targets one trusted workspace. The hosted console separates browser workspaces.
 
@@ -10,11 +10,48 @@ VectorX is a self-hosted semantic search console by Amjad Azward. Load documents
 
 ## Live application
 
-[Console](https://vextorx.vercel.app/dashboard) · [Collections](https://vextorx.vercel.app/collections) · [API reference](https://api-production-2a3a559e.up.railway.app/docs) · [Browser-only demo](https://vextorx.vercel.app/demo)
+[Studio](https://vextorx.vercel.app/studio) · [Console](https://vextorx.vercel.app/dashboard) · [Collections](https://vextorx.vercel.app/collections) · [API reference](https://api-production-2a3a559e.up.railway.app/docs) · [Browser-only demo](https://vextorx.vercel.app/demo)
 
 The hosted console runs on Vercel. Railway runs FastAPI, quantized MiniLM via ONNX Runtime, Mojo, NumPy and Python. A persistent volume holds a separate SQLite database for each workspace. The service may take a moment to wake up.
 
 Use non-sensitive sample files. A random key in browser local storage grants full access to your workspace. Copy it from Settings before clearing site data or switching devices. There's no password recovery. Use that key as X-API-Key with the hosted API. Anyone can start a new workspace. The browser-only demo processes text on-device and discards passages on reload.
+
+## Try Studio
+
+1. Create a MiniLM collection under [Collections](https://vextorx.vercel.app/collections). Upload a short report in [Documents](https://vextorx.vercel.app/documents).
+2. Open [Studio](https://vextorx.vercel.app/studio) and ask “What date was the release scheduled for?” Expand the numbered passages to check the answer.
+3. Choose **Image search**, create a gallery and add a few photos. Try “a narrow road between trees” even if the file is named IMG_0042.jpg.
+
+![Studio answering a question from the sample Python notes](docs/studio.png)
+
+| Feature | How it works | Where it runs |
+| --- | --- | --- |
+| Ask documents | Hybrid search retrieves three passages. FLAN-T5 Small reads the first 350 characters from each. A draft must appear in a source or the console shows a labeled excerpt. | API retrieval and browser generation |
+| Image search | CLIP encodes images and descriptions in the same 512-dimensional space. Galleries save filenames, previews and embeddings. | Browser encoding and API ranking |
+| Hybrid search | SQLite FTS5 BM25 and vector similarity contribute separate ranks. Inspect both in Search. | API |
+| Passkey accounts | Open a separate workspace with a compatible passkey under Settings. | Hosted console |
+| Multi-server search | Both SDKs distribute writes and merge exact results across API nodes. | Your client and servers |
+| Cloud objects | Import a document with a signed GET link or export results with a signed PUT link. | Python client |
+
+First use downloads roughly 90 MB for answers and 150 MB for both CLIP encoders. These optional models come from pinned Hugging Face revisions and run through WebAssembly. Browser caching and memory limits vary. Questions run independently. The last ten turns stay in the open Studio view. A matching quotation can still be irrelevant, so check the passage. Image uploads accept up to 12 JPEG, PNG or WebP files of up to 5 MiB each. Originals stay on your device.
+
+### Choosing a search mode
+
+| Mode | Use it for | Score |
+| --- | --- | --- |
+| Exact | Exhaustive vector ranking and distance thresholds | Selected metric |
+| Hybrid | Text queries with names, codes or specialized vocabulary | Reciprocal rank fusion, higher is better |
+| HNSW | Approximate candidates followed by exact reranking | Selected metric |
+
+Hybrid mode takes up to 32 literal query terms and the top `max(50, 5 × k)` eligible candidates from each ranking. Each appearance contributes `1 / (60 + rank)`. Leave the distance threshold blank. SQL triggers keep the keyword index in sync. SQLite must have FTS5 enabled. Startup migrates existing databases and indexes existing chunks. Back up your database before upgrading.
+
+### Hosted sign-in
+
+Under **Settings → Passkey accounts**, create a new account with a discoverable passkey that supports WebAuthn PRF. The passkey derives a workspace key for this site. It opens a separate database and leaves your original data in place. Sign out to return to the original browser workspace. Passkey sessions use tab storage. A copied key still grants full access. Keep a secure backup. The account name is a label in your passkey manager. There is no email login or recovery service.
+
+### Build with VectorX
+
+See the [Python and JavaScript client guide](sdk/README.md) for uploads, signed cloud transfers and multi-server search. Run `.venv/bin/python -m sdk.check` to verify cross-language routing against two temporary servers.
 
 ## Quick start
 
@@ -57,7 +94,7 @@ Auto loads the shared library only after comparing fixed-seed scores and normali
 
 Use the [Mojo requirements](https://mojolang.org/docs/requirements/) and [installation guide](https://mojolang.org/install/) for host compatibility. This build was verified on macOS 26.5.2 ARM64 with Apple clang 17. On Intel macOS use the reference engines or run the API and kernel on a supported Linux machine with a C linker. The default container uses NumPy. On compatible Macs, select MPS to score vectors and normalize them on the Apple GPU through PyTorch. The API checks numerical results before advertising MPS. Auto still selects the verified Mojo CPU library or NumPy. Railway is CPU-only.
 
-Exact search is the default. Select HNSW for approximate cosine, dot or Euclidean retrieval. USearch builds an in-memory index on first use. The cache holds one workspace, collection version and metric at a time. Search reranks up to five times K candidates (minimum 32, bounded by collection size) and applies the requested filters. Use exact search for exhaustive filtering or Manhattan distance. HNSW accepts up to 50,000 vectors and four million elements.
+Exact search is the default. Select HNSW for approximate cosine, dot or Euclidean retrieval. USearch builds an index on first use. Each workspace saves its latest graph in SQLite with a checksum, collection version and metric. Mutations invalidate the saved graph. The process holds one hot index. Hosted snapshots are skipped when the estimated database plus graph would reach 11 MB. Search reranks up to five times K candidates (minimum 32, bounded by collection size) and applies the requested filters. Use exact search for exhaustive filtering or Manhattan distance. HNSW accepts up to 50,000 vectors and four million elements.
 
 Cosine and dot rank highest first. Their threshold is a minimum. Euclidean and Manhattan rank lowest first and use a maximum. A zero vector normalizes to zero and scores zero for cosine. Ties retain vector ID order. Metadata filters require exact equality for all supplied fields. Browse vectors in pages of 100. The visualizer pages through the entire collection, with 100 to 1,000 vectors per view plus an optional query. It computes PCA independently for each page, using a randomized subspace for wide matrices. t-SNE and UMAP run in a browser worker on up to 32 principal components. They require at least five points and may vary between runs. All projections can distort distances. Neighbor markings use the original dimensions for the visible page. In 3D, use yaw and pitch to rotate the view.
 
@@ -125,4 +162,4 @@ The hosted API caps benchmark datasets at two million elements and checks worksp
 
 ## Roadmap and license
 
-Future work includes stronger parser isolation, account recovery and index persistence. See [contributing](CONTRIBUTING.md), [changes](CHANGELOG.md) and the [MIT license](LICENSE).
+Future work includes stronger parser isolation, account recovery and replicated storage. See [contributing](CONTRIBUTING.md), [changes](CHANGELOG.md) and the [MIT license](LICENSE).

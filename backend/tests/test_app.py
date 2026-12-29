@@ -339,3 +339,48 @@ def test_brief_endpoints(api):
     from scripts.acceptance import verify
 
     verify(api)
+
+
+def test_hybrid_and_snapshot(api, monkeypatch):
+    from backend import approximate
+
+    cid = api.post("collections", json={"name": "Flight notes"}).json()["id"]
+    doc = (
+        api.post(
+            f"documents/upload?collection_id={cid}",
+            files={
+                "file": (
+                    "travel.txt",
+                    b"The ticket code is EX709. Paris is the capital of France.",
+                )
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+    body = dict(collection_id=cid, query='EX709 " OR *', algorithm="hybrid")
+    hit = api.post("search", json=body).raise_for_status().json()["results"][0]
+    assert hit["lexical_rank"] == 1 and hit["dense_rank"] == 1
+    assert hit["score"] == pytest.approx(2 / 61)
+    assert not api.post("search", json=body | dict(filters={"source": "other"})).json()[
+        "results"
+    ]
+    assert api.post("search", json=body | dict(threshold=0.1)).status_code == 422
+    graph = body | dict(algorithm="hnsw")
+    api.post("search", json=graph).raise_for_status()
+    monkeypatch.setattr(approximate, "_cached", None)
+
+    def no_build(*args, **kwargs):
+        pytest.fail("Rebuilt an existing graph")
+
+    monkeypatch.setattr(approximate.Index, "add", no_build)
+    assert (
+        api.post("search", json=graph).raise_for_status().json()["results"][0]["id"]
+        == hit["id"]
+    )
+    api.delete(f"documents/{doc['id']}").raise_for_status()
+    assert not api.post("search", json=body).json()["results"]
+    with main.store() as s:
+        assert not s.all("select * from graph_cache where collection_id=:id", id=cid)
+        assert not s.all("select rowid from passages where passages match 'EX709'")
+    api.delete(f"collections/{cid}").raise_for_status()
