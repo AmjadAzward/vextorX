@@ -1,4 +1,5 @@
 "use client";
+import BrowserSearch from "../../components/browser-search";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -86,6 +87,7 @@ function Brand() {
 }
 export default function Page() {
   const [client] = useState(() => new QueryClient());
+  if (process.env.NEXT_PUBLIC_BROWSER_SEARCH === "1") return <BrowserSearch />;
   return (
     <QueryClientProvider client={client}>
       <Shell />

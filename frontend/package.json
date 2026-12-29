@@ -5,10 +5,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "tsx --test tests/*.test.tsx"
+    "test": "tsx --test tests/*.test.tsx",
+    "prebuild": "node runtime.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "6.0.1",
+    "@huggingface/transformers": "4.4.0",
     "@playwright/test": "1.66.1",
     "@radix-ui/react-slot": "1.5.6",
     "@tailwindcss/postcss": "4.3.5",
