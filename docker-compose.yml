@@ -12,11 +12,21 @@ services:
       MAX_ELEMENTS: ${MAX_ELEMENTS:-8000000}
       MODELS: ${MODELS:-sentence-transformers/all-MiniLM-L6-v2}
     mem_limit: 4g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
   dashboard:
     build:
       context: frontend
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/dashboard').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
 volumes:
   vectorx:

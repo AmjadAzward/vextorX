@@ -118,7 +118,9 @@ export function Table({ rows }: { rows: Row[] }) {
             <tr key={i}>
               {keys.map((k) => (
                 <td key={k}>
-                  {typeof r[k] === "number" ? Number(r[k].toFixed(4)) : r[k]}
+                  {typeof r[k] === "number"
+                    ? Number(r[k].toFixed(4))
+                    : (r[k] ?? "—")}
                 </td>
               ))}
             </tr>
@@ -130,4 +132,76 @@ export function Table({ rows }: { rows: Row[] }) {
 }
 export function Json({ value }: { value: any }) {
   return <pre>{JSON.stringify(value, null, 2)}</pre>;
+}
+
+export function Pager({
+  offset,
+  total,
+  step,
+  change,
+}: {
+  offset: number;
+  total: number;
+  step: number;
+  change: (offset: number) => void;
+}) {
+  if (!total) return <p>No vectors yet.</p>;
+  return (
+    <nav className="actions" aria-label="Vector pages">
+      <button
+        type="button"
+        disabled={!offset}
+        onClick={() => change(Math.max(0, offset - step))}
+      >
+        Previous
+      </button>
+      <span>
+        {offset + 1}–{Math.min(total, offset + step)} of {total}
+      </span>
+      <button
+        type="button"
+        disabled={offset + step >= total}
+        onClick={() => change(offset + step)}
+      >
+        Next
+      </button>
+    </nav>
+  );
+}
+
+export function uploadDocument(
+  path: string,
+  file: File,
+  progress: (percent: number) => void,
+) {
+  return new Promise<void>((resolve, reject) => {
+    if (file.size > 5 * 1024 * 1024) {
+      reject(Error(file.name + " exceeds 5 MiB"));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", api + path);
+    xhr.timeout = 300000;
+    xhr.setRequestHeader("X-API-Key", workspaceKey());
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable)
+        progress(Math.floor((100 * ev.loaded) / ev.total));
+    };
+    xhr.upload.onload = () => progress(100);
+    xhr.ontimeout = () => reject(Error("Upload timed out"));
+    xhr.onerror = () => reject(Error("Could not reach the upload service"));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else
+        reject(
+          Error(
+            file.name + " · " + (xhr.response?.detail || "HTTP " + xhr.status),
+          ),
+        );
+    };
+    const data = new FormData();
+    data.append("file", file);
+    xhr.send(data);
+  });
 }

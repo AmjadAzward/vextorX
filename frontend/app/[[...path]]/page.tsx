@@ -1,4 +1,5 @@
 "use client";
+import { Projection } from "../../components/projection";
 import BrowserSearch from "../../components/browser-search";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
@@ -31,6 +32,8 @@ import {
 import { motion } from "framer-motion";
 import {
   Fields,
+  Pager,
+  uploadDocument,
   hosted,
   workspaceKey,
   Json,
@@ -42,12 +45,7 @@ import {
   Table,
   useData,
 } from "../../components/common";
-import {
-  Overview,
-  Lab,
-  Projection,
-  Playground,
-} from "../../components/analysis";
+import { Overview, Lab, Playground } from "../../components/analysis";
 import { Button } from "../../components/ui/button";
 const routes = [
   "dashboard",
@@ -441,6 +439,7 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
     metric: c?.metric || cfg.metric,
     engine: cfg.engine,
     k: cfg.k,
+    algorithm: "exact",
     threshold: "",
     filters: "{}",
   });
@@ -448,7 +447,14 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
   const docs = useData(
     page === "documents" ? "documents?collection_id=" + c.id : "",
   );
-  const vectors = useData(id ? endpoint + "/vectors" : "");
+  const [pageOffset, move] = useState(0);
+  const offset = Math.min(
+    pageOffset,
+    Math.max(0, Math.floor(((c?.count || 0) - 1) / 100) * 100),
+  );
+  const vectors = useData(
+    id ? endpoint + "/vectors?limit=100&offset=" + offset : "",
+  );
   const log = useData(page === "activity" ? "activity" : "");
   async function run(fn: () => Promise<any>, label = "Working…") {
     notify("");
@@ -478,26 +484,33 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
     const items = Array.from(files);
     run(async () => {
       for (const [i, file] of items.entries()) {
-        progress(
-          "Indexing " + (i + 1) + " / " + items.length + " · " + file.name,
-        );
-        const body = new FormData();
-        body.append("file", file);
-        await request(
+        const label = i + 1 + " / " + items.length + " · " + file.name;
+        progress("Uploading 0% · " + label);
+        await uploadDocument(
           "documents/upload?collection_id=" +
             c.id +
             "&size=" +
             prefs.size +
             "&overlap=" +
             prefs.overlap,
-          "POST",
-          body,
+          file,
+          (percent) =>
+            progress(
+              (percent === 100 ? "Indexing…" : "Uploading " + percent + "%") +
+                " · " +
+                label,
+            ),
         );
       }
     });
   }
   const engines = ["auto", ...sys.available];
-  const options = { metric: metrics, model: sys.models, engine: engines };
+  const options = {
+    metric: metrics,
+    model: sys.models,
+    engine: engines,
+    algorithm: ["exact", "hnsw"],
+  };
   const err = docs.error || vectors.error || log.error;
   return (
     <>
@@ -607,7 +620,13 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
                     }}
                   />
                 </label>
-                <h2>First 100 vectors</h2>
+                <h2>Stored vectors</h2>
+                <Pager
+                  offset={offset}
+                  total={c.count}
+                  step={100}
+                  change={move}
+                />
                 {vectors.data?.map((r: Row) => (
                   <details key={r.id}>
                     <summary>
@@ -710,6 +729,12 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
                 options={options}
                 names={Object.keys(query).slice(1)}
               />
+              {query.algorithm === "hnsw" && (
+                <p>
+                  HNSW searches approximate candidates before applying filters.
+                  Use exact search for Manhattan distance or exhaustive matches.
+                </p>
+              )}
               <Button>
                 <Search />
                 Run search
@@ -720,7 +745,8 @@ function Content({ page, id, sys, current: c, list, cfg }: Row) {
                 <h2>
                   {result.results.length}{" "}
                   {result.results.length === 1 ? "match" : "matches"} ·{" "}
-                  {result.engine} · {result.ms.toFixed(2)} ms
+                  {result.algorithm} · {result.engine} · {result.ms.toFixed(2)}{" "}
+                  ms
                 </h2>
                 {result.results.map((r: Row, i: number) => (
                   <article key={r.id}>

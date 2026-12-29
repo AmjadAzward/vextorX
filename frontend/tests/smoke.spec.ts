@@ -14,13 +14,11 @@ test("index, retrieve and benchmark", async ({ page }) => {
   const id = page.url().split("/").pop()!;
   await page.goto(base + "/documents");
   await page.getByRole("combobox", { name: "Collection" }).selectOption(id);
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "language.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("Python generators yield values lazily."),
-    });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "language.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Python generators yield values lazily."),
+  });
   await expect(page.getByText("language.txt")).toBeVisible({ timeout: 30000 });
   await page.goto(base + "/search");
   await page.getByRole("combobox", { name: "Collection" }).selectOption(id);

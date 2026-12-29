@@ -187,7 +187,7 @@ export function Lab({ sys, run, remove }: Row) {
       >
         <Fields values={config} set={set} options={{ metric: metrics }} />
         <div className="actions">
-          {["numpy", "python", "mojo"].map((name) => (
+          {["numpy", "python", "mojo", "mps"].map((name) => (
             <label key={name}>
               <input
                 type="checkbox"
@@ -248,6 +248,13 @@ export function Lab({ sys, run, remove }: Row) {
             />
           </div>
           <Table rows={selected.results} />
+          <p>
+            Times are in milliseconds per batch. Execution includes the engine
+            call and any device transfers. Bridge cost is estimated from empty
+            Mojo calls and overlaps execution. Compilation and startup
+            verification happen outside timed batches. A dash indicates an
+            unavailable measurement. MPS runs on supported Apple GPUs.
+          </p>
           <details>
             <summary>Configuration</summary>
             <Json value={selected.config} />
@@ -275,103 +282,6 @@ export function Lab({ sys, run, remove }: Row) {
           </div>
         </>
       )}
-    </>
-  );
-}
-export function Projection({ collection, run }: Row) {
-  const [query, set] = useState({ query: "", group: "source" }),
-    [dots, plot] = useState<Row[]>([]),
-    [point, pick] = useState<Row>(),
-    [scale, zoom] = useState(1),
-    [pos, pan] = useState([0, 0]);
-  const span = Math.max(
-    0.001,
-    ...dots.flatMap((p) => [Math.abs(p.x), Math.abs(p.y)]),
-  );
-  const groups = Array.from(
-    new Set(dots.map((d) => String(d.metadata[query.group] ?? "Other"))),
-  );
-  return (
-    <>
-      <p>
-        PCA approximates distances for the first 500 vectors. Drag to pan. White
-        rings mark five neighbors. The query is pink.
-      </p>
-      <form
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          run(async () => {
-            plot(
-              await request("projection", "POST", {
-                collection_id: collection.id,
-                ...(query.query
-                  ? collection.model === "manual"
-                    ? { vector: JSON.parse(query.query) }
-                    : { query: query.query }
-                  : {}),
-              }),
-            );
-            pick(undefined);
-            pan([0, 0]);
-            zoom(1);
-          });
-        }}
-      >
-        <Fields values={query} set={set} />
-        <Button>Project vectors</Button>
-      </form>
-      <label>
-        Zoom
-        <input
-          type="range"
-          min=".5"
-          max="8"
-          step=".1"
-          value={scale}
-          onChange={(ev) => zoom(+ev.target.value)}
-        />
-      </label>
-      <svg
-        className="plot"
-        viewBox="0 0 700 400"
-        onPointerDown={(ev) => ev.currentTarget.setPointerCapture(ev.pointerId)}
-        onPointerMove={(ev) => {
-          const width = ev.currentTarget.clientWidth;
-          if (ev.buttons)
-            pan(([x, y]) => [
-              x + (ev.movementX * 700) / width,
-              y + (ev.movementY * 700) / width,
-            ]);
-        }}
-      >
-        {dots.map((p) => (
-          <circle
-            key={p.id}
-            cx={350 + pos[0] + (p.x / span) * 175 * scale}
-            cy={200 + pos[1] - (p.y / span) * 175 * scale}
-            r={p.id === "query" ? 8 : 5}
-            stroke={p.neighbor ? "white" : "none"}
-            strokeWidth={2}
-            fill={
-              p.id === "query"
-                ? "#f472b6"
-                : "hsl(" +
-                  groups.indexOf(String(p.metadata[query.group] ?? "Other")) *
-                    137 +
-                  " 80% 62%)"
-            }
-            tabIndex={0}
-            onFocus={() => pick(p)}
-            onPointerDown={() => pick(p)}
-          >
-            <title>
-              #{p.id} {p.source}
-            </title>
-          </circle>
-        ))}
-      </svg>
-      {!dots.length && <p>No points displayed.</p>}
-      {point && <Json value={point} />}
     </>
   );
 }
