@@ -14,4 +14,4 @@ COPY backend/ backend/
 RUN python -m backend.verify && python backend/download.py
 ENV MODELS=sentence-transformers/all-MiniLM-L6-v2,sentence-transformers/paraphrase-MiniLM-L3-v2 WORKSPACE_DIR=/data/workspaces DB_PATH=/tmp/empty.db MINILM_ONNX=/app/minilm MAX_ELEMENTS=2000000 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false PORT=8000
 RUN useradd -m vectorx
-CMD ["sh","-ec","mkdir -p /data/workspaces && chown vectorx /data/workspaces && exec su -s /bin/sh vectorx -c 'exec python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --limit-concurrency 24 --no-access-log'"]
+CMD ["sh","-ec","mkdir -p /data/workspaces && chown vectorx /data/workspaces && exec su -s /bin/sh vectorx -c 'exec python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --limit-concurrency 128 --timeout-keep-alive 2 --no-access-log'"]

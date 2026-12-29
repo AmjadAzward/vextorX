@@ -293,3 +293,49 @@ def test_hosted_throttle_and_validation(monkeypatch, tmp_path):
                 "collections", headers=first | {"Origin": "https://untrusted.invalid"}
             ).headers
         )
+
+
+def test_workspace_concurrent_sessions(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from backend import storage
+    import secrets
+
+    monkeypatch.setattr(main, "workspace_root", str(tmp_path))
+    monkeypatch.setattr(storage, "workspace_root", str(tmp_path))
+    monkeypatch.setattr(main, "key", "")
+    with TestClient(main.app, base_url="http://testserver/api/v1/") as client:
+        headers = [{"X-API-Key": secrets.token_hex(32)} for i in range(4)]
+
+        def create(i):
+            row = (
+                client.post(
+                    "collections",
+                    headers=headers[i % 4],
+                    json={"name": str(i), "model": "manual", "dimension": 5},
+                )
+                .raise_for_status()
+                .json()
+            )
+            return row["name"]
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert list(pool.map(create, range(12))) == list(map(str, range(12)))
+
+            def inspect(i):
+                rows = (
+                    client.get("collections", headers=headers[i % 4])
+                    .raise_for_status()
+                    .json()
+                )
+                return {r["name"] for r in rows}
+
+            for i, values in enumerate(pool.map(inspect, range(32))):
+                assert values == {str(j) for j in range(i % 4, 12, 4)}
+        assert not main.app.state.write_slots.locked()
+        assert not main.app.state.read_slots.locked()
+
+
+def test_brief_endpoints(api):
+    from scripts.acceptance import verify
+
+    verify(api)

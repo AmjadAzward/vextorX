@@ -33,6 +33,9 @@ from .storage import migrate, now, store, current, workspace_root, select_worksp
 @asynccontextmanager
 async def lifespan(app):
     migrate()
+    # Keep enough read slots for dashboard fan-out while bounding memory-heavy work.
+    app.state.read_slots = asyncio.Semaphore(10)
+    app.state.write_slots = asyncio.Semaphore(2)
     yield
 
 
@@ -89,8 +92,16 @@ async def protect(req: Request, call_next):
             if writing:
                 requests.append((start, identity))
             marker = None
+            slot = None
             try:
                 if hosted:
+                    pool = (
+                        req.app.state.write_slots
+                        if writing
+                        else req.app.state.read_slots
+                    )
+                    await asyncio.wait_for(pool.acquire(), timeout=15)
+                    slot = pool
                     target = await asyncio.to_thread(
                         select_workspace, token, req.method in ("POST", "PATCH")
                     )
@@ -98,12 +109,21 @@ async def protect(req: Request, call_next):
                 async with asyncio.timeout(300):
                     response = await call_next(req)
             except TimeoutError:
-                response = JSONResponse({"detail": "Request timed out"}, 504)
+                if hosted and slot is None:
+                    response = JSONResponse(
+                        {"detail": "Busy. Retry shortly."},
+                        429,
+                        headers={"Retry-After": "2"},
+                    )
+                else:
+                    response = JSONResponse({"detail": "Request timed out"}, 504)
             except ValueError as exc:
                 response = JSONResponse({"detail": str(exc)}, 422)
             finally:
                 if marker is not None:
                     current.reset(marker)
+                if slot is not None:
+                    slot.release()
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
